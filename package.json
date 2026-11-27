@@ -1,0 +1,11 @@
+{
+  "name": "neural-racer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "2D racing game where neural networks learn to drive the track",
+  "scripts": {
+    "start": "python3 -m http.server 8123",
+    "test": "node --test tests/*.test.js"
+  }
+}

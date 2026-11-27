@@ -1,0 +1,111 @@
+# Neural Racer
+
+A 2D race track where a population of cars — each driven by a tiny neural network — learns to get
+around the track without hitting the wall. No training data, no backprop: just mutation, crossover
+and survival of the quickest.
+
+## Run it
+
+```bash
+python3 -m http.server 8123
+```
+
+Then open <http://localhost:8123>. No build step, no dependencies.
+
+**Controls:** `1`–`4` speed (1×, 5×, 25×, 100×) · `space` pause · `R` new run.
+
+## How it learns
+
+Each car has 5 range sensors fanned out in front of it, plus its speed, its lateral offset from the
+centreline and its heading error — 8 inputs in total — a stack of hidden layers, and 2 outputs:
+steering and throttle. The default brain is 8 → 8 → 2.
+
+Those last two inputs matter more than they look. On a normal loop the cars are at the physics limit
+either way, but on the **Figure 8** they cut the best lap from 5.77s to 3.97s (−31%), because at the
+crossing the wall distances alone are ambiguous and knowing your heading relative to the track is
+what lets you commit to the shortcut.
+
+**Tuning the brain:** the two sliders under the network diagram set the number of hidden layers
+(0–4) and the neurons per layer (1–16). Changing either starts a fresh run, since a different shape
+is a different brain that has to be trained from scratch.
+
+**Tracks:** pick one from the dropdown — Speedway, Serpent, Twister, Hairpins, Figure 8, or Random
+(a fresh drivable loop every run). Switching track **keeps the population and its generation** and just
+puts those brains on the new layout, so you can watch a trained population try a track it has never
+seen. Only **New run** (or `R`, or changing the brain shape) throws the brains away. The fitness chart
+starts over on a track switch, because distances are not comparable between tracks.
+
+**Target:** 1, 3, 5 or 10 laps. The time cap scales with it (20s per lap), so a finisher is never cut
+off. Switching target keeps the brains, like switching track.
+
+**Champion:** the best lap of a session is saved automatically (browser storage) with the brain
+shape, track and target it was trained for. **Load** drops it into the current run, **Download**
+exports it as JSON, **Forget** deletes it. A champion trained for a different brain shape is greyed
+out rather than silently mismatched.
+
+**Inspect a car:** click or tap any car on the track to watch *its* brain in the panel; click empty
+space to go back to following the leader.
+
+**Breeding:** two optimisers, same task, same population:
+
+- **Genetic** (default) — elitism + tournament selection + crossover + Gaussian mutation. Roughly 30%
+  cheaper per generation.
+- **CMA-ES** — adapts a full covariance matrix over the weights. Reaches a better lap and, more
+  importantly, reaches it *reliably*. Includes IPOP restarts: if it stops improving for 60
+  generations it restarts with a wider population, carrying the best brain across so nothing is lost.
+
+Measured over three seeds on Serpent, equal wall-clock budget:
+
+| | best lap | per-seed spread | gens in 8s |
+| --- | --- | --- | --- |
+| Genetic | 6.98 s | 6.83 – 7.23 | ~195 |
+| CMA-ES | **6.73 s** | 6.72 – 6.73 | ~143 |
+
+On the harder 3-lap Twister the two are level (24.29s GA vs 24.58s CMA-ES), so neither dominates:
+the GA is quicker to iterate, CMA-ES is the more reliable finisher. That is why both are selectable
+rather than one replacing the other.
+
+The **Figure 8** is the only track that crosses itself. Both passes meet at the centre, so a car that
+turns hard there can hop onto the other pass and skip half a lap. That shortcut is deliberate, and the
+physics do not police it: if the network finds it, it gets the distance. (Progress is counted along
+the centreline, so a shortcut is worth exactly the distance saved.)
+
+1. 60 cars spawn on the same spot. Every step each car reads its sensors, feeds them forward through
+   its network and moves.
+2. A car dies when its body touches the wall, or when it has made no progress for 4 seconds. A car
+   that reaches the target distance (one lap) is finished and parked for the rest of the generation.
+3. The generation ends as soon as nobody is still racing — everyone crashed or finished. The 20 second
+   cap is only a safety net for cars that survive but never finish.
+4. The two best are copied unchanged (elitism), everyone else is a crossover of two tournament-picked
+   parents plus a small mutation of every weight.
+5. Fitness is **lap time**: finishers always outrank non-finishers, and among finishers the quicker
+   lap wins. Non-finishers are ranked by distance, so the population first learns "don't crash",
+   then "finish", then "finish faster".
+
+Scoring lap time rather than "distance in 20 seconds" is what stops the learning from flattening out.
+Distance saturates at `maxSpeed × maxTime`, so once cars survive the full window every one of them
+scores the same and selection has nothing left to choose between. Lap time has no ceiling: a finished
+car can always be a little quicker. In practice the best lap falls from ~18s to ~7s over the first
+few dozen generations, and the fitness chart shows that curve directly. The **Leader brain** panel draws the leading car's network
+live: node brightness is the activation, edge colour and thickness the weight (cyan excites, red
+inhibits), and the line under it shows what it is currently asking for (steer, gas).
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `src/track.js` | Tracks (presets, random loops, the figure 8), nearest-point lookup and the distance field used for sensors and collisions |
+| `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
+| `src/car.js` | Car physics, sensor ray marching, lap and crash detection |
+| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA or CMA-ES) |
+| `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
+| `src/champion.js` | Best-brain storage in localStorage, plus JSON download |
+| `src/render.js` | Canvas drawing: track, cars, leader's sensor rays |
+| `src/netview.js` | Canvas drawing of the leader's network: nodes, weights, activations |
+| `src/main.js` | Loop, speed multiplier, HUD and chart |
+
+The simulation is DOM-free, so it also runs in Node:
+
+```bash
+npm test
+```

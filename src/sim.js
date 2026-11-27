@@ -9,12 +9,13 @@ export const NET_SIZES = sizesFor();
 const HISTORY_CAP = 400;
 
 export class Simulation {
-  constructor({ track = defaultTrack(), popSize = 60, seed = 7, targetLaps = 1, maxTime = 20 * targetLaps, netSizes = NET_SIZES, optimiser = null } = {}) {
+  constructor({ track = defaultTrack(), popSize = 60, seed = 7, targetLaps = 1, maxTime = 20 * targetLaps, netSizes = NET_SIZES, breeding = 'ga', optimiser = null } = {}) {
     this.track = track;
     this.popSize = popSize;
     this.targetLaps = targetLaps;
     this.maxTime = maxTime;
     this.netSizes = netSizes;
+    this.breeding = breeding; // 'ga' | 'neuro', ignored when an optimiser is set
     this.optimiser = optimiser; // null = genetic algorithm
     this.rng = mulberry32(seed);
     this.generation = 0;
@@ -153,6 +154,18 @@ export class Simulation {
     return nets;
   }
 
+  // FlappyLearning's scheme: elites unchanged, 20% fresh random brains, and every other child is a
+  // ranked partner crossed with the champion. No tournament, so weak parents are never simply ignored.
+  #neuroBreed(ranked) {
+    const nets = [];
+    const fresh = Math.round(0.2 * this.popSize);
+    const partner = (i) => ranked[1 + (i % Math.max(1, ranked.length - 1))];
+    for (let i = 0; i < Math.round(0.2 * this.popSize); i++) nets.push(ranked[i % ranked.length].net.clone());
+    while (nets.length < this.popSize - fresh) nets.push(Net.crossover(ranked[0].net, partner(nets.length).net, this.rng).mutate(0.1, 0.5, this.rng));
+    while (nets.length < this.popSize) nets.push(Net.random(this.netSizes, this.rng));
+    return nets;
+  }
+
   evolve() {
     const scores = this.cars.map((car) => this.score(car)); // ask order, for the optimiser
     const ranked = this.cars.slice().sort((a, b) => this.score(b) - this.score(a));
@@ -161,7 +174,7 @@ export class Simulation {
     // Long sessions should not accumulate unbounded chart points; drop every other old entry.
     if (this.history.length > HISTORY_CAP) this.history = this.history.filter((_, i) => i % 2 === 0);
 
-    const nets = this.optimiser ? this.#nextFromOptimiser(scores, ranked) : this.#breed(ranked);
+    const nets = this.optimiser ? this.#nextFromOptimiser(scores, ranked) : this.breeding === 'neuro' ? this.#neuroBreed(ranked) : this.#breed(ranked);
     this.generation++;
     this.spawn(nets);
   }

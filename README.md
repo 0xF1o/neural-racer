@@ -46,10 +46,14 @@ out rather than silently mismatched.
 **Inspect a car:** click or tap any car on the track to watch *its* brain in the panel; click empty
 space to go back to following the leader.
 
-**Breeding:** two optimisers, same task, same population:
+**Breeding:** three schemes, same task, same population:
 
 - **Genetic** (default) — elitism + tournament selection + crossover + Gaussian mutation. Roughly 30%
   cheaper per generation.
+- **Neuroevo** — the [FlappyLearning](https://github.com/xviniette/FlappyLearning) scheme, ported into
+  our own net: elites unchanged, 20% fresh random brains each generation, and every other child is a
+  ranked partner crossed with the champion instead of a tournament-picked pair. No tournament means no
+  weak parent is ever ignored, which makes it the fastest to iterate and the weakest at the peak.
 - **CMA-ES** — adapts a full covariance matrix over the weights. Reaches a better lap and, more
   importantly, reaches it *reliably*. Includes IPOP restarts: if it stops improving for 60
   generations it restarts with a wider population, carrying the best brain across so nothing is lost.
@@ -58,12 +62,15 @@ Measured over three seeds on Serpent, equal wall-clock budget:
 
 | | best lap | per-seed spread | gens in 8s |
 | --- | --- | --- | --- |
-| Genetic | 6.98 s | 6.83 – 7.23 | ~195 |
-| CMA-ES | **6.73 s** | 6.72 – 6.73 | ~143 |
+| Genetic | **6.70 s** | 6.70 – 6.92 | ~200 |
+| Neuroevo | 6.88 s | 6.88 – 7.07 | ~240 |
+| CMA-ES | 6.75 s | 6.75 – 6.88 | ~120 |
 
-On the harder 3-lap Twister the two are level (24.29s GA vs 24.58s CMA-ES), so neither dominates:
-the GA is quicker to iterate, CMA-ES is the more reliable finisher. That is why both are selectable
-rather than one replacing the other.
+On the harder 3-lap Twister GA and CMA-ES are level (24.29s GA vs 24.58s CMA-ES), so neither dominates:
+CMA-ES is the more reliable finisher, the GA the quicker to iterate. Neuroevo gets the most generations
+per second but is the weakest of the three on lap time, because polishing the current best and throwing
+20% of the population away on fresh brains at the same time is a lot of wasted cars. That is why all
+three are selectable rather than one replacing the others.
 
 The **Figure 8** is the only track that crosses itself. Both passes meet at the centre, so a car that
 turns hard there can hop onto the other pass and skip half a lap. That shortcut is deliberate, and the
@@ -77,7 +84,8 @@ the centreline, so a shortcut is worth exactly the distance saved.)
 3. The generation ends as soon as nobody is still racing — everyone crashed or finished. The 20 second
    cap is only a safety net for cars that survive but never finish.
 4. The two best are copied unchanged (elitism), everyone else is a crossover of two tournament-picked
-   parents plus a small mutation of every weight.
+   parents plus a small mutation of every weight. (Neuroevo crosses the champion with every ranked
+   parent in turn and injects 20% fresh brains.)
 5. Fitness is **lap time**: finishers always outrank non-finishers, and among finishers the quicker
    lap wins. Non-finishers are ranked by distance, so the population first learns "don't crash",
    then "finish", then "finish faster".
@@ -97,7 +105,7 @@ inhibits), and the line under it shows what it is currently asking for (steer, g
 | `src/track.js` | Tracks (presets, random loops, the figure 8), nearest-point lookup and the distance field used for sensors and collisions |
 | `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
 | `src/car.js` | Car physics, sensor ray marching, lap and crash detection |
-| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA or CMA-ES) |
+| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES) |
 | `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
 | `src/champion.js` | Best-brain storage in localStorage, plus JSON download |
 | `src/render.js` | Canvas drawing: track, cars, leader's sensor rays |

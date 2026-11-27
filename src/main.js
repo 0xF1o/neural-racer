@@ -17,7 +17,7 @@ const SPEEDS = [1, 5, 25, 100];
 const POP = 60;
 const arch = { hidden: 1, width: 8 };
 const task = { laps: 1 };
-const breeding = { kind: 'ga' }; // 'ga' | 'cma'
+const breeding = { kind: 'ga' }; // 'ga' | 'neuro' | 'cma'
 let sim = null;
 let speed = 1;
 let paused = false;
@@ -32,13 +32,12 @@ const signed = (v) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
 const meters = (px) => Math.round(px / 4);
 const seconds = (t) => (t == null ? '—' : `${t.toFixed(2)} s`);
 
-// Only "new run" throws the population away; switching track keeps the trained brains.
 // Only "new run" throws the population away; switching track or target keeps the trained brains.
 function buildSim() {
   const sizes = sizesFor(arch.hidden, arch.width);
   const seed = (Math.random() * 1e9) | 0;
   const optimiser = breeding.kind === 'cma' ? new Cmaes({ dim: Net.sizeOf(sizes), popSize: POP, seed }) : null;
-  return new Simulation({ track, popSize: POP, seed, netSizes: sizes, targetLaps: task.laps, optimiser });
+  return new Simulation({ track, popSize: POP, seed, netSizes: sizes, targetLaps: task.laps, breeding: breeding.kind, optimiser });
 }
 
 function newRun() {

@@ -25,8 +25,9 @@
         </select>
       </label>
       <label class="picker">Breeding
-        <select id="breeding" title="Genetic algorithm is faster; CMA-ES fine-tunes further. Changing this starts a new run.">
+        <select id="breeding" title="Genetic is the fastest learner; Neuroevo ignores the tournament and breeds the champion with every ranked partner, plus 20% fresh brains; CMA-ES fine-tunes further. Changing this starts a new run.">
           <option value="ga">Genetic</option>
+          <option value="neuro">Neuroevo</option>
           <option value="cma">CMA-ES</option>
         </select>
       </label>

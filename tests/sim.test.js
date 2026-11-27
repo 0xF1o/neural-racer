@@ -203,6 +203,18 @@ test('switching track keeps the brains, a new run does not', () => {
   assert.notDeepEqual(fresh.cars.map((c) => c.net.weights), brains);
 });
 
+test('neuroevo carries the ranked elites over and injects fresh random brains', () => {
+  const sim = new Simulation({ track: makeTrack('Serpent'), seed: 11, popSize: 20, maxTime: 4, breeding: 'neuro' });
+  while (!sim.done) sim.step(1 / 60);
+  const ranked = sim.cars.slice().sort((a, b) => sim.score(b) - sim.score(a));
+  const elites = ranked.slice(0, 4).map((c) => c.net.weights.slice());
+  sim.evolve();
+  assert.equal(sim.cars.length, 20);
+  assert.deepEqual(sim.cars.slice(0, 4).map((c) => c.net.weights), elites, 'top 20% is copied unchanged');
+  const fresh = sim.cars.slice(-4).map((c) => c.net.weights);
+  assert.ok(fresh.every((w) => w.some((v, i) => v !== elites[0][i])), 'last 20% are fresh brains');
+});
+
 test('same seed reproduces the same run', () => {
   const run = () => {
     const sim = new Simulation({ seed: 5, popSize: 20, maxTime: 3 });

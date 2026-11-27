@@ -1,0 +1,111 @@
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+export const CAR = {
+  halfWidth: 7,
+  maxSpeed: 240,
+  accel: 240,
+  turn: 2.8,
+  sensorMax: 90,
+  sensorAngles: Array.from({ length: 5 }, (_, i) => -Math.PI / 2 + (i / 4) * Math.PI),
+  inputs: 8, // 5 sensors + speed + lateral offset + heading error
+};
+
+export class Car {
+  constructor(net, x, y, angle, startS, track) {
+    this.net = net;
+    this.x = x; this.y = y; this.angle = angle;
+    this.speed = 0;
+    this.alive = true;
+    this.track = track;
+    this.sPrev = startS;
+    this.hint = -1;
+    this.progress = 0;
+    this.bestProgress = 0;
+    this.idle = 0;
+    this.age = 0;
+    this.finished = false;
+    this.finishTime = null;
+    this.laps = 0;
+    this.sensors = new Array(CAR.sensorAngles.length).fill(1);
+    this.inputs = new Array(CAR.inputs).fill(0);
+  }
+
+  // Ray-march toward the wall; the distance field guarantees we never overshoot.
+  readSensors() {
+    const t = this.track, hw = t.halfWidth - CAR.halfWidth, max = CAR.sensorMax;
+    for (let i = 0; i < CAR.sensorAngles.length; i++) {
+      const a = this.angle + CAR.sensorAngles[i];
+      const dx = Math.cos(a), dy = Math.sin(a);
+      let d = 0;
+      for (let step = 0; step < 24; step++) {
+        const clearance = hw - t.fieldAt(this.x + dx * d, this.y + dy * d);
+        if (clearance <= 0.5) break;
+        d += Math.max(2, clearance * 0.9);
+        if (d >= max) { d = max; break; }
+      }
+      this.sensors[i] = d / max;
+    }
+    return this.sensors;
+  }
+
+  // Two extra inputs that local wall distances cannot express: how far off the centreline the car
+  // sits, and how misaligned it is with the track. Uses last step's segment, which is close enough.
+  #readTrackFrame() {
+    const sg = this.track.segs[this.hint < 0 ? 0 : this.hint];
+    const lateral = (this.x - sg.x) * -sg.uy + (this.y - sg.y) * sg.ux;
+    let err = this.angle - Math.atan2(sg.uy, sg.ux);
+    while (err > Math.PI) err -= 2 * Math.PI;
+    while (err < -Math.PI) err += 2 * Math.PI;
+    this.inputs[this.sensors.length + 1] = clamp(lateral / this.track.halfWidth, -1, 1);
+    this.inputs[this.sensors.length + 2] = clamp(err, -1, 1);
+  }
+
+  update(dt) {
+    this.age += dt;
+    this.readSensors();
+    this.#readTrackFrame();
+    for (let i = 0; i < this.sensors.length; i++) this.inputs[i] = this.sensors[i];
+    this.inputs[this.sensors.length] = this.speed / CAR.maxSpeed;
+    const [steer, throttle] = this.net.forward(this.inputs);
+
+    const grip = 1 - clamp((this.speed - 80) / 300, 0, 0.55);
+    this.speed = clamp(this.speed + clamp((throttle + 1) / 2, 0, 1) * CAR.accel * dt, 0, CAR.maxSpeed);
+    this.angle += clamp(steer, -1, 1) * CAR.turn * grip * dt;
+    this.x += Math.cos(this.angle) * this.speed * dt;
+    this.y += Math.sin(this.angle) * this.speed * dt;
+
+    const near = this.#locate();
+    this.hint = near.index;
+    if (near.dist > this.track.halfWidth - CAR.halfWidth) return (this.alive = false);
+    const L = this.track.length;
+    let ds = near.s - this.sPrev;
+    if (near.switched) {
+      // Crossed onto the other pass of a self-intersecting track: |ds| is huge, so the usual
+      // wrap rule would flip its sign at the half-lap knife edge. Take the direction from heading.
+      const sg = this.track.segs[near.index];
+      const forward = Math.cos(this.angle - Math.atan2(sg.uy, sg.ux)) >= 0;
+      ds = forward ? Math.abs(ds) : -Math.abs(ds);
+    } else {
+      if (ds > L / 2) ds -= L;
+      if (ds < -L / 2) ds += L;
+    }
+    this.progress += ds;
+    this.sPrev = near.s;
+    this.laps = Math.floor(this.progress / L);
+    this.dist = near.dist;
+
+    if (this.progress > this.bestProgress + 0.5) { this.bestProgress = this.progress; this.idle = 0; }
+    else if ((this.idle += dt) > 4) this.alive = false;
+  }
+
+  // Nearest centreline point. The search window keeps it cheap, but on a self-intersecting track
+  // the car can be on the other pass, which the window would mistake for a wall.
+  #locate() {
+    const limit = this.track.halfWidth - CAR.halfWidth;
+    const near = this.track.nearest(this.x, this.y, this.hint);
+    if (near.dist <= limit) return near;
+    const full = this.track.nearest(this.x, this.y);
+    if (full.dist <= limit) return { ...full, switched: true };
+    return near;
+  }
+}

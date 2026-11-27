@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Neural Racer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="left">
+    <aside id="hud" class="panel">
+      <h1>Neural <span>Racer</span></h1>
+      <label class="picker">Track
+        <select id="track" title="Switching track keeps the current brains; New run resets them"></select>
+      </label>
+      <label class="picker">Target
+        <select id="laps" title="How far a car must drive to count as finished. Keeps the current brains.">
+          <option value="1">1 lap</option>
+          <option value="3">3 laps</option>
+          <option value="5">5 laps</option>
+          <option value="10">10 laps</option>
+        </select>
+      </label>
+      <label class="picker">Breeding
+        <select id="breeding" title="Genetic algorithm is faster; CMA-ES fine-tunes further. Changing this starts a new run.">
+          <option value="ga">Genetic</option>
+          <option value="cma">CMA-ES</option>
+        </select>
+      </label>
+      <div class="stat"><span>Generation</span><b id="gen">0</b></div>
+      <div class="stat"><span>Alive</span><b id="alive">60/60</b></div>
+      <div class="stat"><span>Best distance</span><b id="best">0 m</b></div>
+      <div class="stat"><span id="lap-label">Best lap</span><b id="lap">&mdash;</b></div>
+      <div class="stat"><span id="record-label">Record lap</span><b id="record">&mdash;</b></div>
+      <div class="stat"><span>Time</span><b id="time">0.0 s</b></div>
+      <canvas id="chart" width="480" height="108"></canvas>
+      <p class="hint" id="chart-hint">Best and mean distance per generation. Dashed line = one lap.</p>
+    </aside>
+
+    <section id="champion" class="panel">
+      <h2>Champion</h2>
+      <p class="hint" id="champion-info">No champion yet — finish a lap to save one.</p>
+      <div class="row">
+        <button id="champion-load" disabled>Load</button>
+        <button id="champion-download" disabled>Download</button>
+        <button id="champion-clear" disabled>Forget</button>
+      </div>
+    </section>
+
+    <section id="net" class="panel">
+      <h2>Leader brain <span id="brain-for"></span></h2>
+      <div class="arch">
+        <label for="depth">Hidden layers <output id="depth-out">1</output></label>
+        <input id="depth" type="range" min="0" max="4" step="1" value="1">
+        <label for="width">Neurons per layer <output id="width-out">8</output></label>
+        <input id="width" type="range" min="1" max="16" step="1" value="8">
+      </div>
+      <canvas id="brain"></canvas>
+      <p class="hint" id="net-io">&mdash;</p>
+      <p class="hint">Node = activation, line = weight (cyan excites, red inhibits). Click a car to watch its brain.</p>
+    </section>
+  </div>
+
+  <div id="controls">
+    <button data-speed="1" class="active">1&times;</button>
+    <button data-speed="5">5&times;</button>
+    <button data-speed="25">25&times;</button>
+    <button data-speed="100">100&times;</button>
+    <button id="pause">Pause</button>
+    <button id="reset">Reset</button>
+  </div>
+  <p id="keys">1&ndash;4 speed &middot; space pause &middot; R new run</p>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

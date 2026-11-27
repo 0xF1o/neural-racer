@@ -1,0 +1,140 @@
+import { CAR } from './car.js';
+
+// Plain hex keeps every canvas backend happy (some ignore hsl()).
+const CAR_COLORS = ['#ff6b6b', '#ffd166', '#4ecdc4', '#a78bfa', '#f472b6', '#7fd4ff', '#9ae66e', '#ff9f43'];
+
+export class Renderer {
+  constructor(canvas, track) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.setTrack(track);
+    this.resize();
+  }
+
+  setTrack(track) {
+    this.track = track;
+    this.bounds = track.bounds();
+  }
+
+  resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = Math.floor(window.innerWidth * dpr);
+    this.canvas.height = Math.floor(window.innerHeight * dpr);
+  }
+
+  draw(sim) {
+    const { ctx, canvas } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#070a12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const b = this.bounds;
+    const scale = Math.min(canvas.width / b.width, canvas.height / b.height) * 0.9;
+    this.transform = {
+      scale,
+      offsetX: (canvas.width - b.width * scale) / 2 - b.minX * scale,
+      offsetY: (canvas.height - b.height * scale) / 2 - b.minY * scale,
+    };
+    ctx.setTransform(scale, 0, 0, scale, this.transform.offsetX, this.transform.offsetY);
+
+    this.#drawTrack();
+    this.#drawCars(sim, this.selected);
+  }
+
+  // Nearest alive car to a screen point, or null if the click was empty space.
+  pick(clientX, clientY, sim, radius = 18) {
+    const { canvas } = this;
+    const dpr = canvas.width / (canvas.clientWidth || 1);
+    const x = (clientX * dpr - this.transform.offsetX) / this.transform.scale;
+    const y = (clientY * dpr - this.transform.offsetY) / this.transform.scale;
+    let best = null, bestD = (radius / this.transform.scale) ** 2;
+    for (const car of sim.cars) {
+      if (!car.alive) continue;
+      const d = (car.x - x) ** 2 + (car.y - y) ** 2;
+      if (d < bestD) { bestD = d; best = car; }
+    }
+    return best;
+  }
+
+  #tracePath() {
+    const { ctx, track } = this, pts = track.points;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
+  }
+
+  #drawTrack() {
+    const { ctx, track } = this;
+    const hw = track.halfWidth;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const [color, width] of [['#101a30', hw * 2 + 18], ['#3a5a9a', hw * 2 + 6], ['#10161f', hw * 2]]) {
+      this.#tracePath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([5, 16]);
+    this.#tracePath();
+    ctx.strokeStyle = 'rgba(160, 200, 255, 0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const start = track.pointAt(0);
+    const ux = Math.cos(start.angle), uy = Math.sin(start.angle);
+    const nx = -uy, ny = ux;
+    const cells = 8, cell = (hw * 2) / cells, half = 3;
+    const quad = (along, across) => [start.x + ux * along + nx * across, start.y + uy * along + ny * across];
+    for (let i = 0; i < cells; i++) {
+      const a = -hw + i * cell, b = a + cell;
+      const pts = [quad(-half, a), quad(half, a), quad(half, b), quad(-half, b)];
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 ? '#e8f0ff' : '#141b28';
+      ctx.fill();
+    }
+  }
+
+  #drawCars(sim, selected) {
+    const { ctx } = this;
+    const leader = sim.leader;
+
+    if (leader) {
+      ctx.strokeStyle = 'rgba(180, 220, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < CAR.sensorAngles.length; i++) {
+        const a = leader.angle + CAR.sensorAngles[i];
+        const d = leader.sensors[i] * CAR.sensorMax;
+        ctx.moveTo(leader.x, leader.y);
+        ctx.lineTo(leader.x + Math.cos(a) * d, leader.y + Math.sin(a) * d);
+      }
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < sim.cars.length; i++) {
+      const car = sim.cars[i];
+      if (!car.alive) continue;
+      const cos = Math.cos(car.angle), sin = Math.sin(car.angle);
+      const at = (fx, fy) => [car.x + fx * cos - fy * sin, car.y + fx * sin + fy * cos];
+      ctx.beginPath();
+      const [[x0, y0], [x1, y1], [x2, y2]] = [[12, 0], [-9, -7], [-9, 7]].map(([fx, fy]) => at(fx, fy));
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.fillStyle = CAR_COLORS[i % CAR_COLORS.length];
+      ctx.fill();
+      if (car === leader || car === selected) {
+        ctx.strokeStyle = car === selected ? '#ffd166' : '#ffffff';
+        ctx.lineWidth = car === selected ? 2.2 : 1.6;
+        ctx.stroke();
+      }
+    }
+  }
+}

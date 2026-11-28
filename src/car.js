@@ -1,14 +1,36 @@
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const DEG = Math.PI / 180;
+const fan = (count, spread) => Array.from({ length: count }, (_, i) => -spread / 2 + (i * spread) / (count - 1));
+
+// Sensor sets: ray angles relative to the heading, and the reach in px. Speed, lateral offset and
+// heading error are always appended, so a brain has angles.length + 3 inputs.
+export const SENSORS = {
+  Simple: { angles: fan(3, 90 * DEG), max: 90 }, // 3 rays, tight fan
+  Normal: { angles: fan(5, 180 * DEG), max: 90 }, // 5 rays over the half circle, the default
+  Far: { angles: fan(5, 180 * DEG), max: 200 }, // same fan, sees more than twice as far
+  Wide: { angles: fan(3, 180 * DEG), max: 90 }, // only 3 rays, but the whole half circle
+  Asymmetric: { angles: [-90, -45, 0, 35].map((a) => a * DEG), max: 120 }, // biased to the left
+  Complex: { angles: [-90, -55, -15, 35, 90].map((a) => a * DEG), max: 160 }, // uneven fan, long reach
+};
 
 export const CAR = {
   halfWidth: 7,
   maxSpeed: 240,
   accel: 240,
   turn: 2.8,
-  sensorMax: 90,
-  sensorAngles: Array.from({ length: 5 }, (_, i) => -Math.PI / 2 + (i / 4) * Math.PI),
-  inputs: 8, // 5 sensors + speed + lateral offset + heading error
+  sensorMax: SENSORS.Normal.max,
+  sensorAngles: SENSORS.Normal.angles,
+  inputs: SENSORS.Normal.angles.length + 3, // sensors + speed + lateral offset + heading error
 };
+
+// A different sensor set changes the input count, so this only applies to brains built afterwards.
+export function setSensors(name = 'Normal') {
+  const set = SENSORS[name] ?? SENSORS.Normal;
+  CAR.sensorAngles = set.angles;
+  CAR.sensorMax = set.max;
+  CAR.inputs = set.angles.length + 3;
+  return SENSORS[name] ? name : 'Normal';
+}
 
 export class Car {
   constructor(net, x, y, angle, startS, track) {

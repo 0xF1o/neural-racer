@@ -281,6 +281,14 @@ const PRESETS = {
   Serpent: { halfWidth: 34, waves: [[45, 2, 0.5], [18, 3, 2.0]] },
   Twister: { halfWidth: 30, waves: [[38, 3, 1.0], [16, 4, 2.2]] },
   Hairpins: { halfWidth: 30, waves: [[58, 2, 1.2], [26, 3, 0.3]] },
+  // Wide and round: nothing to steer around, so it is the one track about throttle only.
+  Orbit: { halfWidth: 40, waves: [[10, 2, 0]] },
+  // Gentle corners but a narrow ribbon: precision without the tight turns.
+  Corridor: { halfWidth: 30, waves: [[28, 2, 0.2]] },
+  // Three harmonics, so the corners are all different sizes rather than one repeated bend.
+  'Grand Prix': { halfWidth: 34, waves: [[30, 2, 0.9], [16, 3, 2.4], [8, 5, 0.6]] },
+  // A pure four-lobe slalom: same corner over and over, so a rhythm can be learned.
+  Slalom: { halfWidth: 30, waves: [[26, 4, 0.7]] },
   // The only self-intersecting track: both passes meet at the centre, so a car that turns hard
   // there can skip a whole lobe (half a lap). That shortcut is the point of this one.
   'Figure 8': { halfWidth: 34, fig8: { ax: 300, by: 190 } },
@@ -290,6 +298,16 @@ const PRESETS = {
     halfWidth: 48,
     waves: [[20, 2, 0]],
     obstacles: [{ at: 0.22, side: -1, radius: 14 }, { at: 0.4, side: 1, radius: 14 }, { at: 0.58, side: -1, radius: 14 }],
+  },
+  // Same idea as Gauntlet but every corner has something in it.
+  Pinball: {
+    halfWidth: 44,
+    waves: [[22, 2, 0.3]],
+    obstacles: [
+      { at: 0.12, side: -1, radius: 14 }, { at: 0.24, side: 1, radius: 12 }, { at: 0.36, side: -1, radius: 13 },
+      { at: 0.48, side: 1, radius: 14 }, { at: 0.6, side: -1, radius: 12 }, { at: 0.72, side: 1, radius: 13 },
+      { at: 0.84, side: -1, radius: 14 },
+    ],
   },
 };
 export const TRACK_NAMES = [...Object.keys(PRESETS), 'Random'];

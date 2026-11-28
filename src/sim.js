@@ -3,8 +3,7 @@ import { Net } from './net.js';
 import { Car, CAR } from './car.js';
 import { mulberry32 } from './rng.js';
 
-// 8 inputs (5 sensors, speed, lateral offset, heading error) -> `hidden` layers of `width` neurons
-// -> steer, gas.
+// sensors + speed + lateral offset + heading error -> `hidden` layers of `width` neurons -> steer, gas.
 export const sizesFor = (hidden = 1, width = 8) => [CAR.inputs, ...new Array(hidden).fill(width), 2];
 export const NET_SIZES = sizesFor();
 /** @typedef {import('./track.js').Track} Track */

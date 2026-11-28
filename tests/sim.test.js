@@ -49,7 +49,7 @@ test('network forward pass, clone and mutation', () => {
 test('sensors read the wall and the car crashes when it leaves the track', () => {
   const centre = spawnCar();
   centre.update(1 / 60);
-  assert.equal(centre.sensors.length, 5);
+  assert.equal(centre.sensors.length, CAR.sensorAngles.length);
   for (const v of centre.sensors) assert.ok(v >= 0 && v <= 1);
   assert.ok(Math.min(...centre.sensors) > 0.1, `centre sensors ${centre.sensors}`);
 
@@ -133,7 +133,7 @@ test('custom architectures build, run and breed', () => {
 });
 
 test('every track is a drivable closed loop', () => {
-  assert.deepEqual(TRACK_NAMES, ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Figure 8', 'Labyrinth', 'Catacombs', 'Gauntlet', 'Random']);
+  assert.deepEqual(TRACK_NAMES, ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Orbit', 'Corridor', 'Grand Prix', 'Slalom', 'Figure 8', 'Labyrinth', 'Catacombs', 'Gauntlet', 'Pinball', 'Random']);
   const rng = mulberry32(11);
   for (const name of TRACK_NAMES) {
     const t = makeTrack(name, rng);

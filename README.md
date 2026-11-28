@@ -18,9 +18,24 @@ Then open <http://localhost:8123>. No build step, no dependencies.
 
 ## How it learns
 
-Each car has 5 range sensors fanned out in front of it, plus its speed, its lateral offset from the
-centreline and its heading error — 8 inputs in total — a stack of hidden layers, and 2 outputs:
-steering and throttle. The default brain is 8 → 8 → 2.
+Each car has a fan of range sensors in front of it, plus its speed, its lateral offset from the
+centreline and its heading error — so `rays + 3` inputs — a stack of hidden layers, and 2 outputs:
+steering and throttle. The default brain is 8 → 8 → 2 (5 rays).
+
+**Sensor sets:** the **Sensors** picker changes what the car can see. Each set is a list of ray angles
+and a reach, and the rays are normalised by that reach, so a long one does not simply read bigger:
+
+| Set | Rays | Reach | What it is |
+| --- | --- | --- | --- |
+| Simple | 3 | 90 | tight 90° fan — the cheapest brain, 6 inputs |
+| Normal | 5 | 90 | 5 rays over the full half circle, the default |
+| Far | 5 | 200 | same fan, more than twice the reach |
+| Wide | 3 | 90 | only 3 rays, but spread over the half circle |
+| Asymmetric | 4 | 120 | biased to the left, so the car sees its own corner earlier |
+| Complex | 5 | 160 | uneven fan, long reach — the most information per ray |
+
+A different set changes the input count, so switching starts a fresh run, and the champion is stored
+per sensor set as well as per track and target (lap times are not comparable across them).
 
 Those last two inputs matter more than they look. On a normal loop the cars are at the physics limit
 either way, but on the **Figure 8** they cut the best lap from 5.77s to 3.97s (−31%), because at the
@@ -31,8 +46,9 @@ what lets you commit to the shortcut.
 (0–4) and the neurons per layer (1–16). Changing either starts a fresh run, since a different shape
 is a different brain that has to be trained from scratch.
 
-**Tracks:** click the chips — Speedway, Serpent, Twister, Hairpins, Figure 8, Labyrinth, Catacombs,
-Gauntlet, or Random (a fresh drivable loop every run). Pick **several and the population trains on all
+**Tracks:** click the chips — Speedway, Serpent, Twister, Hairpins, Orbit, Corridor, Grand Prix,
+Slalom, Figure 8, Labyrinth, Catacombs, Gauntlet, Pinball, or Random (a fresh drivable loop every
+run). Pick **several and the population trains on all
 of them at once**: every brain drives one car per selected track, so a generation has `60 × tracks`
 cars but still 60 brains. A brain's fitness is the sum of what it did on each track, so it cannot
 specialise — it has to work everywhere. Changing the selection **keeps the population and its
@@ -47,9 +63,9 @@ progression is to learn on one track and then add the ones you care about.
 
 Labyrinth and Catacombs are generated from a grid maze: the lap follows one long winding cycle and
 the other maze corridors hang off it as real, drivable **dead ends**. They cost the car the 4-second
-idle timeout rather than a wall, so a wrong turn is survivable but never profitable. Gauntlet adds
-**pillars**: the sensors see them, they sit on the track with a car-sized gap, and touching one ends
-the run.
+idle timeout rather than a wall, so a wrong turn is survivable but never profitable. Gauntlet and
+**Pinball** add **pillars**: the sensors see them, they sit on the track with a car-sized gap, and
+touching one ends the run — Pinball has one in nearly every corner.
 
 **Target:** 1, 3, 5 or 10 laps. The time cap scales with it (20s per lap), so a finisher is never cut
 off. Switching target keeps the brains, like switching tracks.
@@ -130,7 +146,7 @@ inhibits), and the line under it shows what it is currently asking for (steer, g
 | --- | --- |
 | `src/track.js` | Tracks (presets, random loops, the figure 8, grid mazes with dead ends, obstacles), nearest-point lookup and the distance field used for sensors and collisions |
 | `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
-| `src/car.js` | Car physics, sensor ray marching (walls and obstacles), lap and crash detection |
+| `src/car.js` | Car physics, the sensor sets and their ray marching (walls and obstacles), lap and crash detection |
 | `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES); one brain per car per selected track |
 | `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
 | `src/champion.js` | Best-brain storage in localStorage, plus JSON download |

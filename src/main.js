@@ -6,9 +6,11 @@ import { Renderer } from './render.js';
 import { NetView } from './netview.js';
 import { Champion } from './champion.js';
 import { nextSteps } from './pace.js';
+import { setSensors, SENSORS } from './car.js';
 
 let trackNames = ['Serpent']; // one or more; every brain trains on all of them at once
 let tracks = trackNames.map((name) => makeTrack(name));
+let sensorKind = setSensors('Normal'); // the ray layout every brain is built with
 const renderer = new Renderer(document.getElementById('game'));
 const netView = new NetView(document.getElementById('brain'));
 const chart = /** @type {HTMLCanvasElement} */ (document.getElementById('chart'));
@@ -28,7 +30,9 @@ let paused = false;
 let acc = 0;
 let selected = null; // car being inspected, null = follow the leader
 const histories = new Map(); // per-task learning curves, so switching back restores the chart
-const taskKey = () => `${trackNames.slice().sort().join('+')}|${task.laps}`;
+// The sensor set only joins the key when it is not the default, so champions saved before it existed
+// still load. Lap times are not comparable across sensor sets, so they must not share a slot.
+const taskKey = () => [sensorKind === 'Normal' ? null : sensorKind, trackNames.slice().sort().join('+'), task.laps].filter(Boolean).join('|');
 
 // IDs are static in index.html, so a loose return type saves a per-element lookup table.
 /** @param {string} id @returns {any} */
@@ -185,6 +189,15 @@ const breedingSelect = el('breeding');
 breedingSelect.value = breeding.kind;
 breedingSelect.addEventListener('change', () => {
   breeding.kind = breedingSelect.value;
+  newRun();
+});
+
+// The ray layout decides the input count, so a switch has to start over with fresh brains.
+const sensorsSelect = el('sensors');
+for (const [name, set] of Object.entries(SENSORS)) sensorsSelect.append(new Option(`${name} · ${set.angles.length} rays`, name));
+sensorsSelect.value = sensorKind;
+sensorsSelect.addEventListener('change', () => {
+  sensorKind = setSensors(sensorsSelect.value);
   newRun();
 });
 

@@ -30,6 +30,9 @@
           <option value="cma">CMA-ES</option>
         </select>
       </label>
+      <label class="picker">Sensors
+        <select id="sensors" title="What the car sees: how many rays, at which angles, and how far they reach. A different layout changes the brain's inputs, so switching starts a new run."></select>
+      </label>
       <div class="stat"><span>Generation</span><b id="gen">0</b></div>
       <div class="stat"><span>Alive</span><b id="alive">60/60</b></div>
       <div class="stat"><span>Best distance</span><b id="best">0 m</b></div>
@@ -39,16 +42,6 @@
       <canvas id="chart" width="480" height="108"></canvas>
       <p class="hint" id="chart-hint">Best and mean distance per generation. Dashed line = one lap on every track.</p>
     </aside>
-
-    <section id="champion" class="panel">
-      <h2>Champion</h2>
-      <p class="hint" id="champion-info">No champion yet — finish a lap to save one.</p>
-      <div class="row">
-        <button id="champion-load" disabled>Load</button>
-        <button id="champion-download" disabled>Download</button>
-        <button id="champion-clear" disabled>Forget</button>
-      </div>
-    </section>
 
     <section id="net" class="panel">
       <h2>Leader brain <span id="brain-for"></span></h2>
@@ -61,6 +54,16 @@
       <canvas id="brain" role="img" aria-label="Diagram of the network driving the selected car"></canvas>
       <p class="hint" id="net-io">&mdash;</p>
       <p class="hint">Node = activation, line = weight (cyan excites, red inhibits). Click a car to watch its brain.</p>
+    </section>
+
+    <section id="champion" class="panel">
+      <h2>Champion</h2>
+      <p class="hint" id="champion-info">No champion yet — finish a lap to save one.</p>
+      <div class="row">
+        <button id="champion-load" disabled>Load</button>
+        <button id="champion-download" disabled>Download</button>
+        <button id="champion-clear" disabled>Forget</button>
+      </div>
     </section>
   </div>
 

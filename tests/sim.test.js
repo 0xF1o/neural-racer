@@ -133,7 +133,7 @@ test('custom architectures build, run and breed', () => {
 });
 
 test('every track is a drivable closed loop', () => {
-  assert.deepEqual(TRACK_NAMES, ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Figure 8', 'Random']);
+  assert.deepEqual(TRACK_NAMES, ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Figure 8', 'Labyrinth', 'Catacombs', 'Gauntlet', 'Random']);
   const rng = mulberry32(11);
   for (const name of TRACK_NAMES) {
     const t = makeTrack(name, rng);
@@ -149,6 +149,47 @@ test('every track is a drivable closed loop', () => {
     const sim = new Simulation({ track: t, seed: 2, popSize: 10, maxTime: 1 });
     assert.equal(sim.cars.filter((c) => c.alive).length, 10, `${name} cars die on spawn`);
   }
+});
+
+test('maze tracks keep dead ends that are drivable but make no progress', () => {
+  const a = makeTrack('Labyrinth'), b = makeTrack('Labyrinth');
+  assert.deepEqual(a.points, b.points, 'a named maze must be the same track every load');
+  assert.ok(a.paths.length > 1, 'no dead-end branches');
+  const branch = a.paths[1];
+  const end = branch.at(-1), prev = branch.at(-2);
+  const dx = end.x - prev.x, dy = end.y - prev.y, len = Math.hypot(dx, dy);
+  assert.ok(a.fieldAt(end.x, end.y) < 5, 'branch tip is not drivable');
+  assert.ok(a.fieldAt(end.x + (dx / len) * (a.halfWidth + 10), end.y + (dy / len) * (a.halfWidth + 10)) > a.halfWidth, 'dead end has no end wall');
+
+  const sim = new Simulation({ track: a, seed: 2, popSize: 4, maxTime: 1 });
+  const car = sim.cars[0];
+  Object.assign(car, { x: end.x, y: end.y, angle: Math.atan2(dy, dx), sPrev: a.nearest(end.x, end.y).s });
+  car.update(1 / 60);
+  assert.equal(car.alive, true, 'the dead end itself is drivable');
+  assert.equal(car.progress, 0, 'a dead end must not count as lap progress');
+});
+
+test('obstacles sit on the track, are visible to sensors and kill cars', () => {
+  const t = makeTrack('Gauntlet');
+  assert.ok(t.obstacles.length >= 2);
+  const start = t.pointAt(0);
+  for (const o of t.obstacles) {
+    assert.ok(t.fieldAt(o.x, o.y) < t.halfWidth - o.r, 'obstacle is not inside the ribbon');
+    assert.ok(Math.hypot(o.x - start.x, o.y - start.y) > 100, 'obstacle is parked on the start line');
+  }
+
+  const p = t.pointAt(0);
+  const car = new Car({ forward: () => [0, 1] }, p.x, p.y, p.angle, 0, t);
+  car.update(1 / 60);
+  const before = car.sensors[2];
+  t.obstacles = [{ x: p.x + Math.cos(p.angle) * 30, y: p.y + Math.sin(p.angle) * 30, r: 10 }];
+  car.update(1 / 60);
+  assert.equal(car.alive, true);
+  assert.ok(car.sensors[2] < before, `sensor did not see the obstacle: ${car.sensors[2]} vs ${before}`);
+
+  const hit = new Car({ forward: () => [0, 1] }, car.track.obstacles[0].x, car.track.obstacles[0].y, 0, 0, t);
+  hit.update(1 / 60);
+  assert.equal(hit.alive, false, 'driving into an obstacle must crash');
 });
 
 test('random tracks always have a drivable corner', () => {
@@ -255,6 +296,26 @@ test('history is decimated instead of growing without bound', () => {
   for (let g = 0; g < 900; g++) { while (!sim.done) sim.step(1 / 60); sim.evolve(); }
   assert.ok(sim.history.length <= 400, `history grew to ${sim.history.length}`);
   assert.ok(sim.history.length > 100, 'history should still hold a useful curve');
+});
+
+test('decimating the history cannot lose the record lap', () => {
+  const sim = new Simulation({ track: makeTrack('Serpent'), seed: 3, popSize: 4, maxTime: 0.02 });
+  sim.history = Array.from({ length: 399 }, (_, i) => ({ gen: i, best: 100, mean: 50, lapTime: 8 + (i % 7) * 0.1 }));
+  sim.history.push({ gen: 399, best: 100, mean: 50, lapTime: 5 }); // the record, on an index due to be dropped
+  for (let g = 0; g < 2; g++) { while (!sim.done) sim.step(1 / 60); sim.evolve(); }
+  assert.ok(sim.history.length <= 402, `history was not decimated: ${sim.history.length}`);
+  assert.equal(sim.recordLap, 5, 'dropping the best entry made the record get worse');
+  assert.equal(sim.bestEver, 100, 'the chart axis keeps its maximum too');
+});
+
+test('a population of one breeds instead of running off the end of the ranking', () => {
+  for (const breeding of ['ga', 'neuro']) {
+    const sim = new Simulation({ track: makeTrack('Serpent'), seed: 4, popSize: 1, maxTime: 0.1, breeding });
+    while (!sim.done) sim.step(1 / 60);
+    sim.evolve();
+    assert.equal(sim.cars.length, 1, `${breeding} must keep the population size`);
+    assert.equal(sim.cars[0].net.weights.length, Net.sizeOf(sim.netSizes));
+  }
 });
 
 test('champion can be saved from a run and loaded into another', () => {

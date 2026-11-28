@@ -56,12 +56,21 @@ export class Renderer {
     return best;
   }
 
-  #tracePath() {
-    const { ctx, track } = this, pts = track.points;
+  #tracePath(pts, closed = true) {
+    const { ctx } = this;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.closePath();
+    if (closed) ctx.closePath();
+  }
+
+  // Every path is stroked once per layer so branches merge into the loop without dark seams.
+  #strokePaths(closed) {
+    const { ctx, track } = this;
+    for (const pts of track.paths) {
+      this.#tracePath(pts, closed && pts === track.points);
+      ctx.stroke();
+    }
   }
 
   #drawTrack() {
@@ -70,18 +79,30 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const [color, width] of [['#101a30', hw * 2 + 18], ['#3a5a9a', hw * 2 + 6], ['#10161f', hw * 2]]) {
-      this.#tracePath();
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
-      ctx.stroke();
+      this.#strokePaths(true);
     }
 
     ctx.setLineDash([5, 16]);
-    this.#tracePath();
     ctx.strokeStyle = 'rgba(160, 200, 255, 0.12)';
     ctx.lineWidth = 1.5;
-    ctx.stroke();
+    this.#strokePaths(true);
     ctx.setLineDash([]);
+
+    for (const o of track.obstacles) {
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+      ctx.fillStyle = '#3a2418';
+      ctx.fill();
+      ctx.strokeStyle = '#ff9f43';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(o.x - o.r * 0.3, o.y - o.r * 0.3, o.r * 0.35, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 200, 140, 0.35)';
+      ctx.fill();
+    }
 
     const start = track.pointAt(0);
     const ux = Math.cos(start.angle), uy = Math.sin(start.angle);

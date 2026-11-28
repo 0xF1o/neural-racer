@@ -3,7 +3,8 @@ import { Net } from './net.js';
 import { Car, CAR } from './car.js';
 import { mulberry32 } from './rng.js';
 
-// 6 inputs (5 sensors + speed) -> `hidden` layers of `width` neurons -> steer, gas.
+// 8 inputs (5 sensors, speed, lateral offset, heading error) -> `hidden` layers of `width` neurons
+// -> steer, gas.
 export const sizesFor = (hidden = 1, width = 8) => [CAR.inputs, ...new Array(hidden).fill(width), 2];
 export const NET_SIZES = sizesFor();
 const HISTORY_CAP = 400;
@@ -132,11 +133,12 @@ export class Simulation {
   loadChampion(weights) {
     if (weights.length !== Net.sizeOf(this.netSizes)) return false;
     this.spawn(this.cars.map((car, i) => (i === 0 ? new Net(this.netSizes, weights.slice()) : car.net)));
+    if (this.optimiser) this.optimiser.replace(0, weights);
     return true;
   }
 
   #pick(ranked) {
-    const n = Math.max(2, Math.ceil(ranked.length / 2));
+    const n = Math.min(ranked.length, Math.max(2, Math.ceil(ranked.length / 2)));
     let best = ranked[(this.rng() * n) | 0];
     for (let i = 0; i < 2; i++) {
       const other = ranked[(this.rng() * n) | 0];
@@ -146,7 +148,7 @@ export class Simulation {
   }
 
   #breed(ranked) {
-    const nets = [ranked[0].net.clone(), ranked[1].net.clone()];
+    const nets = ranked.slice(0, 2).map((car) => car.net.clone());
     while (nets.length < this.popSize) {
       const a = this.#pick(ranked), b = this.#pick(ranked);
       nets.push(Net.crossover(a.net, b.net, this.rng).mutate(0.12, 0.4, this.rng));
@@ -159,7 +161,7 @@ export class Simulation {
   #neuroBreed(ranked) {
     const nets = [];
     const fresh = Math.round(0.2 * this.popSize);
-    const partner = (i) => ranked[1 + (i % Math.max(1, ranked.length - 1))];
+    const partner = (i) => ranked[Math.min(ranked.length - 1, 1 + (i % Math.max(1, ranked.length - 1)))];
     for (let i = 0; i < Math.round(0.2 * this.popSize); i++) nets.push(ranked[i % ranked.length].net.clone());
     while (nets.length < this.popSize - fresh) nets.push(Net.crossover(ranked[0].net, partner(nets.length).net, this.rng).mutate(0.1, 0.5, this.rng));
     while (nets.length < this.popSize) nets.push(Net.random(this.netSizes, this.rng));
@@ -171,21 +173,28 @@ export class Simulation {
     const ranked = this.cars.slice().sort((a, b) => this.score(b) - this.score(a));
     const mean = ranked.reduce((sum, c) => sum + Math.max(0, c.progress), 0) / ranked.length;
     this.history.push({ gen: this.generation, best: Math.max(0, ranked[0].progress), mean, lapTime: this.bestLap });
-    // Long sessions should not accumulate unbounded chart points; drop every other old entry.
-    if (this.history.length > HISTORY_CAP) this.history = this.history.filter((_, i) => i % 2 === 0);
+    if (this.history.length > HISTORY_CAP) this.#thin();
 
-    const nets = this.optimiser ? this.#nextFromOptimiser(scores, ranked) : this.breeding === 'neuro' ? this.#neuroBreed(ranked) : this.#breed(ranked);
+    const nets = this.optimiser ? this.#nextFromOptimiser(scores) : this.breeding === 'neuro' ? this.#neuroBreed(ranked) : this.#breed(ranked);
     this.generation++;
     this.spawn(nets);
   }
 
-  // CMA-ES candidates for the next generation. An IPOP restart throws the distribution away, so the
-  // best brain so far is carried over explicitly and progress is never lost.
-  #nextFromOptimiser(scores, ranked) {
-    const restartsBefore = this.optimiser.restarts;
+  // CMA-ES candidates for the next generation. Nothing is swapped in here: substituting a candidate
+  // after ask() would hand tell() a fitness for a point that was never driven.
+  #nextFromOptimiser(scores) {
     this.optimiser.tell(scores);
-    const nets = this.optimiser.ask().map((weights) => new Net(this.netSizes, weights));
-    if (this.optimiser.restarts > restartsBefore) nets[0] = ranked[0].net.clone();
-    return nets;
+    return this.optimiser.ask().map((weights) => new Net(this.netSizes, weights));
+  }
+
+  // Long sessions should not accumulate unbounded chart points, so drop every other old entry - but
+  // keep the entries the record and the chart axis are read from, or decimation would lose them.
+  #thin() {
+    let lap = -1, far = -1;
+    this.history.forEach((h, i) => {
+      if (h.lapTime != null && (lap < 0 || h.lapTime < this.history[lap].lapTime)) lap = i;
+      if (far < 0 || h.best > this.history[far].best) far = i;
+    });
+    this.history = this.history.filter((_, i) => i % 2 === 0 || i === lap || i === far);
   }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Cmaes } from '../src/cmaes.js';
-import { Simulation, sizesFor } from '../src/sim.js';
+import { Simulation, NET_SIZES, sizesFor } from '../src/sim.js';
 import { makeTrack } from '../src/track.js';
 import { Net } from '../src/net.js';
 
@@ -62,6 +62,53 @@ test('minimises rosenbrock (needs a non-diagonal covariance)', () => {
     best = Math.min(best, -Math.max(...fit));
   }
   assert.ok(best < 1e-6, `rosenbrock value ${best}`);
+});
+
+test('the evolution path drives the rank-one update instead of staying at zero', () => {
+  // hSigma gates the rank-one term and compares ||ps|| against chiN * (1.4 + 2/(dim+1)). Scaling chiN
+  // only one side of it pins hSigma at 0, which leaves pc at exactly zero and runs CMA-ES rank-mu only.
+  const dim = Net.sizeOf(NET_SIZES);
+  const opt = new Cmaes({ dim, popSize: 20, seed: 3, patience: Infinity });
+  for (let g = 0; g < 20; g++) opt.tell(opt.ask().map((x) => -x.reduce((s, v) => s + v * v, 0)));
+  let norm = 0;
+  for (let i = 0; i < dim; i++) norm += opt.pc[i] ** 2;
+  assert.ok(Math.sqrt(norm) > 1e-9, 'pc never moved, so the rank-one update is dead');
+});
+
+test('an IPOP restart continues from the best point instead of a random mean', () => {
+  const opt = new Cmaes({ dim: 4, popSize: 10, seed: 1, patience: 3, maxLambda: 40 });
+  for (let g = 0; g < 20; g++) {
+    const fit = opt.ask().map(() => 1); // flat: nothing can improve, so a restart is owed
+    const best = Array.from(opt.lastAsked[0]);
+    const restartsBefore = opt.restarts;
+    opt.tell(fit);
+    if (opt.restarts > restartsBefore) {
+      assert.deepEqual(Array.from(opt.mean), best, 'restart mean must be the best point of the last generation');
+      return;
+    }
+  }
+  assert.fail('no restart on a completely flat landscape');
+});
+
+test('replace() makes tell() reward the point that was actually driven', () => {
+  const run = (swap) => {
+    const opt = new Cmaes({ dim: 3, popSize: 4, seed: 1 });
+    opt.ask();
+    if (swap) opt.replace(2, [7, 7, 7]);
+    opt.tell([1, 2, 3, 0]); // candidate 2 was the winner
+    return opt.mean;
+  };
+  const distance = (mean) => Math.hypot(mean[0] - 7, mean[1] - 7, mean[2] - 7);
+  assert.ok(distance(run(true)) < distance(run(false)), 'the substituted point must be the one recombined');
+});
+
+test('loading a champion under CMA-ES keeps ask() and tell() describing the same cars', () => {
+  const sizes = sizesFor(1, 8);
+  const opt = new Cmaes({ dim: Net.sizeOf(sizes), popSize: 6, seed: 2, patience: Infinity });
+  const sim = new Simulation({ track: makeTrack('Serpent'), popSize: 6, seed: 2, netSizes: sizes, optimiser: opt });
+  const weights = new Array(Net.sizeOf(sizes)).fill(0.25);
+  assert.equal(sim.loadChampion(weights), true);
+  assert.deepEqual(Array.from(opt.lastAsked[0]), weights, 'the injected brain must be the candidate tell() scores');
 });
 
 test('drives a simulation, improving lap time and keeping the net shape', () => {

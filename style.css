@@ -17,6 +17,12 @@ html, body {
   font: 13px/1.45 ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
 }
 
+iframe, object, embed {
+  display: none !important; visibility: hidden !important; opacity: 0 !important;
+  pointer-events: none !important; width: 0 !important; height: 0 !important;
+  position: absolute !important; top: -9999px !important; left: -9999px !important;
+}
+
 #game {
   position: fixed;
   inset: 0;

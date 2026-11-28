@@ -1,10 +1,12 @@
+import { mulberry32 } from './rng.js';
+
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-function makeSegs(points) {
+function makeSegs(points, closed = true) {
   const segs = [];
   let s = 0;
-  for (let i = 0; i < points.length; i++) {
+  for (let i = 0; i < (closed ? points.length : points.length - 1); i++) {
     const a = points[i], b = points[(i + 1) % points.length];
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1e-6;
     segs.push({ x: a.x, y: a.y, dx, dy, len, s, ux: dx / len, uy: dy / len });
@@ -37,14 +39,18 @@ export function minCurveRadius(points) {
   return min;
 }
 
-// Star-shaped loop: guaranteed not to self-intersect.
+// The centreline is one closed loop plus optional dead-end branches. Sensor distances and wall
+// collisions use the union of all ribbons; only the loop counts for lap progress.
 export class Track {
-  constructor(points, halfWidth) {
+  constructor(points, halfWidth, { branches = [], obstacles = [] } = {}) {
     this.points = points;
     this.halfWidth = halfWidth;
+    this.paths = [points, ...branches];
+    this.obstacles = obstacles;
     ({ segs: this.segs, length: this.length } = makeSegs(points));
-    this.coarse = makeSegs(points.filter((_, i) => i % 4 === 0)).segs;
-    this.field = this.#buildField(4);
+    this.fieldSegs = [this.segs, ...branches.map((path) => makeSegs(path, false).segs)].flat();
+    this.reach = halfWidth + 120; // the field saturates here; nothing alive needs a farther wall
+    this.field = this.#buildField(2);
   }
 
   static radial(options = {}) {
@@ -93,7 +99,7 @@ export class Track {
 
   bounds() {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of this.points) {
+    for (const p of this.paths.flat()) {
       minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
     }
@@ -101,29 +107,169 @@ export class Track {
     return { minX: minX - pad, minY: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
   }
 
+  // Stamp each segment's distance only inside a band around it instead of scanning the whole grid;
+  // on a big maze that is a few hundred thousand samples rather than tens of millions.
   #buildField(res) {
-    const b = this.bounds();
+    const b = this.bounds(), reach = this.reach;
     const cols = Math.ceil(b.width / res) + 1;
     const rows = Math.ceil(b.height / res) + 1;
-    const data = new Float32Array(cols * rows);
-    const segs = this.coarse;
-    for (let r = 0; r < rows; r++) {
-      const y = b.minY + r * res;
-      for (let c = 0; c < cols; c++) {
-        const x = b.minX + c * res;
-        let best = Infinity;
-        for (let k = 0; k < segs.length; k++) {
-          const sg = segs[k];
-          const t = clamp(((x - sg.x) * sg.dx + (y - sg.y) * sg.dy) / (sg.len * sg.len), 0, 1);
+    const data = new Float32Array(cols * rows).fill(reach);
+    for (const sg of this.fieldSegs) {
+      const c0 = Math.max(0, Math.floor((Math.min(sg.x, sg.x + sg.dx) - reach - b.minX) / res));
+      const c1 = Math.min(cols - 1, Math.ceil((Math.max(sg.x, sg.x + sg.dx) + reach - b.minX) / res));
+      const r0 = Math.max(0, Math.floor((Math.min(sg.y, sg.y + sg.dy) - reach - b.minY) / res));
+      const r1 = Math.min(rows - 1, Math.ceil((Math.max(sg.y, sg.y + sg.dy) + reach - b.minY) / res));
+      const len2 = sg.len * sg.len;
+      for (let r = r0; r <= r1; r++) {
+        const y = b.minY + r * res;
+        for (let c = c0; c <= c1; c++) {
+          const x = b.minX + c * res;
+          const t = clamp(((x - sg.x) * sg.dx + (y - sg.y) * sg.dy) / len2, 0, 1);
           const px = sg.x + sg.dx * t - x, py = sg.y + sg.dy * t - y;
-          const d2 = px * px + py * py;
-          if (d2 < best) best = d2;
+          const d = Math.sqrt(px * px + py * py);
+          const i = r * cols + c;
+          if (d < data[i]) data[i] = d;
         }
-        data[r * cols + c] = Math.sqrt(best);
       }
     }
     return { minX: b.minX, minY: b.minY, res, cols, rows, data };
   }
+}
+
+// ---- maze tracks: a random spanning-tree maze, closed into one long winding loop ----
+const MAZE_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const MAZE_MIN_CELLS = 10; // shorter than this and the loop is not maze-like
+const MAZE_MAX_CELLS = 20; // longer than this and a lap does not fit in the 20s time cap
+const MAZE_BRANCH_CELLS = 5; // a dead end is the junction plus up to four cells
+const MAZE_BRANCHES = 3;
+
+function treePath(a, b, parent, depth) {
+  const head = [], tail = [];
+  while (depth[a] > depth[b]) { head.push(a); a = parent[a]; }
+  while (depth[b] > depth[a]) { tail.push(b); b = parent[b]; }
+  while (a !== b) { head.push(a); tail.push(b); a = parent[a]; b = parent[b]; }
+  head.push(a);
+  return head.concat(tail.reverse());
+}
+
+// Carve a maze, use the tree path between two far-apart adjacent cells as the loop, and the
+// remaining subtrees hanging off it as dead ends.
+function mazeCells(cols, rows, rng) {
+  const n = cols * rows;
+  const parent = new Int32Array(n).fill(-1), depth = new Int32Array(n), seen = new Uint8Array(n);
+  const stack = [(rng() * n) | 0];
+  seen[stack[0]] = 1;
+  while (stack.length) {
+    const c = stack[stack.length - 1], cx = c % cols, cy = (c / cols) | 0;
+    const free = MAZE_DIRS.map(([dx, dy]) => [cx + dx, cy + dy]).filter(([x, y]) => x >= 0 && y >= 0 && x < cols && y < rows && !seen[y * cols + x]);
+    if (!free.length) { stack.pop(); continue; }
+    const [x, y] = free[(rng() * free.length) | 0], k = y * cols + x;
+    seen[k] = 1; parent[k] = c; depth[k] = depth[c] + 1; stack.push(k);
+  }
+
+  let best = { score: -1, path: null }, fallback = { score: -1, path: null };
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const u = y * cols + x;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= cols || ny >= rows) continue;
+      const path = treePath(u, ny * cols + nx, parent, depth);
+      if (path.length > fallback.score) fallback = { score: path.length, path };
+      if (path.length >= MAZE_MIN_CELLS && path.length <= MAZE_MAX_CELLS && path.length > best.score) best = { score: path.length, path };
+    }
+  }
+  const cycle = (best.path ?? fallback.path);
+  const onCycle = new Uint8Array(n);
+  for (const c of cycle) onCycle[c] = 1;
+
+  // Distance (in cells) from the loop, walking only real maze passages.
+  const dist = new Int16Array(n).fill(-1);
+  const queue = cycle.slice();
+  for (const c of queue) dist[c] = 0;
+  for (let qi = 0; qi < queue.length; qi++) {
+    const c = queue[qi], cx = c % cols, cy = (c / cols) | 0;
+    for (const [dx, dy] of MAZE_DIRS) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+      const k = y * cols + x;
+      if (onCycle[k] || dist[k] >= 0 || (parent[k] !== c && parent[c] !== k)) continue;
+      dist[k] = dist[c] + 1; queue.push(k);
+    }
+  }
+
+  // Every non-loop cell hangs off exactly one loop cell; walk its passage chain to the leaf.
+  const branches = [];
+  for (const c of cycle) {
+    const cx = c % cols, cy = (c / cols) | 0;
+    for (const [dx, dy] of MAZE_DIRS) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+      const k = y * cols + x;
+      if (onCycle[k] || dist[k] !== 1 || !(parent[k] === c || parent[c] === k)) continue;
+      const path = [c, k];
+      let cur = k, prev = c;
+      while (path.length < MAZE_BRANCH_CELLS) {
+        const ux = cur % cols, uy = (cur / cols) | 0;
+        let next = -1;
+        for (const [ex, ey] of MAZE_DIRS) {
+          const nx = ux + ex, ny = uy + ey;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const q = ny * cols + nx;
+          if (q === prev || onCycle[q] || (parent[q] !== cur && parent[cur] !== q)) continue;
+          if (next < 0 || dist[q] > dist[next]) next = q;
+        }
+        if (next < 0) break;
+        prev = cur; cur = next; path.push(cur);
+      }
+      branches.push(path);
+    }
+  }
+  branches.sort((a, b) => b.length - a.length);
+  return { cycle, branches: branches.slice(0, MAZE_BRANCHES) };
+}
+
+// Collapse collinear grid points, then replace every 90-degree corner with a circular arc.
+function roundCorners(points, radius, closed) {
+  const pts = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[(i - 1 + points.length) % points.length], b = points[i], c = points[(i + 1) % points.length];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if ((!closed && (i === 0 || i === points.length - 1)) || cross !== 0) pts.push(b);
+  }
+  const n = pts.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const b = pts[i];
+    if (!closed && (i === 0 || i === n - 1)) { out.push(b); continue; }
+    const a = pts[(i - 1 + n) % n], c = pts[(i + 1) % n];
+    const l1 = Math.hypot(b.x - a.x, b.y - a.y), l2 = Math.hypot(c.x - b.x, c.y - b.y);
+    const d1x = (b.x - a.x) / l1, d1y = (b.y - a.y) / l1, d2x = (c.x - b.x) / l2, d2y = (c.y - b.y) / l2;
+    const cross = d1x * d2y - d1y * d2x;
+    const turn = Math.acos(clamp(d1x * d2x + d1y * d2y, -1, 1));
+    if (cross === 0 || turn < 1e-3) { out.push(b); continue; }
+    const t = Math.min(radius * Math.tan(turn / 2), l1 * 0.45, l2 * 0.45);
+    const r = t / Math.tan(turn / 2);
+    const p1x = b.x - d1x * t, p1y = b.y - d1y * t;
+    const cx = p1x - Math.sign(cross) * d1y * r, cy = p1y + Math.sign(cross) * d1x * r;
+    const a0 = Math.atan2(p1y - cy, p1x - cx);
+    const a1 = Math.atan2(b.y + d2y * t - cy, b.x + d2x * t - cx);
+    let sweep = a1 - a0;
+    while (sweep > Math.PI) sweep -= TAU;
+    while (sweep < -Math.PI) sweep += TAU;
+    const steps = Math.max(2, Math.ceil((Math.abs(sweep) * r) / 8));
+    for (let k = 0; k <= steps; k++) {
+      const ang = a0 + (sweep * k) / steps;
+      out.push({ x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r });
+    }
+  }
+  return out;
+}
+
+function mazeTrack({ cols, rows, spacing, radius, seed, halfWidth }) {
+  const { cycle, branches } = mazeCells(cols, rows, mulberry32(seed));
+  const cell = (id) => ({ x: spacing + (id % cols) * spacing, y: spacing + ((id / cols) | 0) * spacing });
+  return new Track(roundCorners(cycle.map(cell), radius, true), halfWidth, {
+    branches: branches.map((path) => roundCorners(path.map(cell), radius, false)),
+  });
 }
 
 // Star-shaped loops (r as a function of angle), so they can never self-intersect.
@@ -136,6 +282,13 @@ const PRESETS = {
   // The only self-intersecting track: both passes meet at the centre, so a car that turns hard
   // there can skip a whole lobe (half a lap). That shortcut is the point of this one.
   'Figure 8': { halfWidth: 34, fig8: { ax: 300, by: 190 } },
+  Labyrinth: { halfWidth: 32, maze: { cols: 7, rows: 5, spacing: 175, radius: 72, seed: 3 } },
+  Catacombs: { halfWidth: 30, maze: { cols: 9, rows: 6, spacing: 160, radius: 65, seed: 11 } },
+  Gauntlet: {
+    halfWidth: 48,
+    waves: [[20, 2, 0]],
+    obstacles: [{ at: 0.22, side: -1, radius: 14 }, { at: 0.4, side: 1, radius: 14 }, { at: 0.58, side: -1, radius: 14 }],
+  },
 };
 export const TRACK_NAMES = [...Object.keys(PRESETS), 'Random'];
 const MIN_TURN_RADIUS = 90; // tighter than this and the cars cannot make the corner
@@ -166,10 +319,22 @@ function figure8Points({ ax, by, cx = 500, cy = 360, samples = 720 }) {
   });
 }
 
+function placeObstacles(track, specs) {
+  return specs.map(({ at = 0.5, side = 0, radius = 14 }) => {
+    const p = track.pointAt(at * track.length);
+    const off = side * (track.halfWidth - radius - 18); // leave a car-sized gap on the far side
+    return { x: p.x - Math.sin(p.angle) * off, y: p.y + Math.cos(p.angle) * off, r: radius };
+  });
+}
+
 export function makeTrack(name = 'Serpent', rng = Math.random) {
   const preset = PRESETS[name] ?? randomPreset(rng);
-  if (preset.fig8) return new Track(figure8Points(preset.fig8), preset.halfWidth);
-  return Track.radial({ ...SHAPE, ...preset });
+  if (preset.maze) return mazeTrack({ ...preset.maze, halfWidth: preset.halfWidth });
+  const track = preset.fig8
+    ? new Track(figure8Points(preset.fig8), preset.halfWidth)
+    : new Track(radialPoints({ ...SHAPE, ...preset }), preset.halfWidth);
+  track.obstacles = placeObstacles(track, preset.obstacles ?? []);
+  return track;
 }
 
 export const defaultTrack = () => makeTrack();

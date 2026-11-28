@@ -13,8 +13,11 @@ const netView = new NetView(document.getElementById('brain'));
 const chart = document.getElementById('chart');
 const chartCtx = chart.getContext('2d');
 
-const SPEEDS = [1, 5, 25, 100];
+const SPEEDS = [1, 5, 25, 100, 600]; // 600 steps per frame is the loop's cap, so this is Max
 const POP = 60;
+// One CMA-ES generation costs O(dim^3) in the covariance eigendecomposition and runs on the UI thread:
+// 90 weights is ~25ms, 450 is ~2s, 994 is ~84s. Above this the tab stops being interactive.
+const CMA_MAX_DIM = 150;
 const arch = { hidden: 1, width: 8 };
 const task = { laps: 1 };
 const breeding = { kind: 'ga' }; // 'ga' | 'neuro' | 'cma'
@@ -57,6 +60,7 @@ function switchTrack(name) {
   sim.history = histories.get(taskKey()) ?? [];
   selected = null;
   acc = 0;
+  renderChampion();
 }
 
 function switchLaps(laps) {
@@ -65,6 +69,7 @@ function switchLaps(laps) {
   sim.retask({ targetLaps: laps });
   sim.history = histories.get(taskKey()) ?? [];
   acc = 0;
+  renderChampion();
 }
 
 function setSpeed(value) {
@@ -162,9 +167,9 @@ breedingSelect.addEventListener('change', () => {
   newRun();
 });
 
-// ---- champion: auto-save the best brain, load or export it later ----
+// ---- champion: auto-save the best brain of this task, load or export it later ----
 function renderChampion() {
-  const saved = Champion.load();
+  const saved = Champion.load(taskKey());
   const info = el('champion-info');
   const [loadBtn, downloadBtn, clearBtn] = ['champion-load', 'champion-download', 'champion-clear'].map(el);
   const usable = saved && saved.sizes.join() === sizesFor(arch.hidden, arch.width).join();
@@ -182,25 +187,25 @@ function renderChampion() {
 function maybeSaveChampion() {
   const best = sim.champion();
   if (!best) return;
-  const saved = Champion.load();
+  const saved = Champion.load(taskKey());
   if (saved && saved.lapTime <= best.lapTime) return;
-  Champion.save({ ...best, track: trackName });
+  Champion.save(taskKey(), { ...best, track: trackName });
   renderChampion();
 }
 
 el('champion-load').addEventListener('click', () => {
-  const saved = Champion.load();
+  const saved = Champion.load(taskKey());
   if (saved && sim.loadChampion(saved.weights)) {
     selected = null;
     renderChampion();
   }
 });
 el('champion-download').addEventListener('click', () => {
-  const saved = Champion.load();
+  const saved = Champion.load(taskKey());
   if (saved) Champion.download(saved);
 });
 el('champion-clear').addEventListener('click', () => {
-  Champion.clear();
+  Champion.clear(taskKey());
   renderChampion();
 });
 
@@ -217,7 +222,17 @@ function showArch() {
 function applyArch() {
   arch.hidden = +depthInput.value;
   arch.width = +widthInput.value;
+  syncBreeding();
   newRun();
+}
+
+// CMA-ES on a big brain blocks the tab for seconds per generation, so it is not offered there.
+function syncBreeding() {
+  const tooBig = Net.sizeOf(sizesFor(arch.hidden, arch.width)) > CMA_MAX_DIM;
+  const option = breedingSelect.querySelector('[value="cma"]');
+  option.disabled = tooBig;
+  option.title = tooBig ? `CMA-ES needs a brain of at most ${CMA_MAX_DIM} weights` : '';
+  if (tooBig && breeding.kind === 'cma') breeding.kind = breedingSelect.value = 'ga';
 }
 for (const input of [depthInput, widthInput]) {
   input.addEventListener('input', showArch);
@@ -225,27 +240,35 @@ for (const input of [depthInput, widthInput]) {
 }
 showArch();
 window.addEventListener('keydown', (e) => {
-  const index = ['1', '2', '3', '4'].indexOf(e.key);
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts (tab switching) win
+  const index = ['1', '2', '3', '4', '5'].indexOf(e.key);
   if (index >= 0) setSpeed(SPEEDS[index]);
   else if (e.code === 'Space') { e.preventDefault(); setPaused(!paused); }
   else if (e.key === 'r' || e.key === 'R') newRun();
 });
 window.addEventListener('resize', () => renderer.resize());
-renderChampion();
 newRun();
 setSpeed(1);
+syncBreeding();
+renderChampion();
 
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame); // schedule first: a throwing generation must not end the loop
   const elapsed = Math.min(0.25, (now - last) / 1000);
   last = now;
   if (!paused) {
     acc += elapsed * 60 * speed;
     const steps = Math.min(Math.floor(acc), 600);
     acc -= steps;
-    for (let i = 0; i < steps; i++) {
-      sim.step(1 / 60);
-      if (sim.done) { maybeSaveChampion(); sim.evolve(); }
+    try {
+      for (let i = 0; i < steps; i++) {
+        sim.step(1 / 60);
+        if (sim.done) { maybeSaveChampion(); sim.evolve(); }
+      }
+    } catch (err) {
+      setPaused(true);
+      console.error('simulation failed, paused', err);
     }
   }
   renderer.selected = selected;
@@ -259,7 +282,6 @@ function frame(now) {
     el('brain-for').textContent = picked ? '(picked)' : '';
   }
   updateHud();
-  requestAnimationFrame(frame);
 }
 window.__racer = { get sim() { return sim; }, setSpeed, renderer, get selected() { return selected; } };
 requestAnimationFrame(frame);

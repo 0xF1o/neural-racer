@@ -1,29 +1,61 @@
-const KEY = 'neural-racer-champion-v1';
+const KEY = 'neural-racer-champions-v2';
+const OLD_KEY = 'neural-racer-champion-v1';
 
-// Best brain per task, kept in localStorage so a good run survives a reload.
+// A record is only usable if it carries the numbers the UI and Simulation.loadChampion read. Without
+// this check one hand-edited entry throws during startup and takes the whole page down with it.
+const valid = (c) =>
+  !!c && Number.isFinite(c.lapTime) && Array.isArray(c.sizes) && Array.isArray(c.weights) && c.weights.every(Number.isFinite);
+
+const read = (key) => {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+
+const write = (all) => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    /* storage full or blocked: saving is best effort */
+  }
+};
+
+// Lap times are not comparable between tracks or targets, so each task keeps its own champion.
+// shortcut: 'Random' tracks share one slot because their layout changes every run; upgrade by keying
+// on a hash of the layout.
+const migrate = () => {
+  const all = read(KEY);
+  if (all && typeof all === 'object' && !Array.isArray(all)) return all;
+  const legacy = read(OLD_KEY);
+  const migrated = valid(legacy) && legacy.track ? { [`${legacy.track}|${legacy.laps}`]: legacy } : {};
+  write(migrated);
+  try {
+    localStorage.removeItem(OLD_KEY);
+  } catch {
+    /* ignore */
+  }
+  return migrated;
+};
+
 export const Champion = {
-  load() {
-    try {
-      return JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    } catch {
-      return null;
-    }
+  // `task` is the thing the brain was trained for, e.g. 'Serpent|3'.
+  load(task) {
+    const record = migrate()[task];
+    return valid(record) ? record : null;
   },
 
-  save(champion) {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(champion));
-    } catch {
-      /* storage full or blocked: saving is best effort */
-    }
+  save(task, champion) {
+    const all = migrate();
+    all[task] = champion;
+    write(all);
   },
 
-  clear() {
-    try {
-      localStorage.removeItem(KEY);
-    } catch {
-      /* ignore */
-    }
+  clear(task) {
+    const all = migrate();
+    delete all[task];
+    write(all);
   },
 
   download(champion) {

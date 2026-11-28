@@ -4,7 +4,8 @@ const gaussian = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Mat
 const clampEigen = (v) => Math.max(v, 1e-14);
 
 // Jacobi eigenvalue decomposition of a symmetric matrix (row-major). Small and exact enough for the
-// 74x74 covariance of our nets, and it avoids pulling in a linear algebra dependency.
+// ~90x90 covariance of the default net, and it avoids pulling in a linear algebra dependency. Cost is
+// O(sweeps * dim^3), so a wide brain gets expensive fast (see CMA_MAX_DIM in main.js).
 function jacobi(source, n, sweeps = 12) {
   const a = Float64Array.from(source);
   const v = new Float64Array(n * n);
@@ -61,12 +62,14 @@ export class Cmaes {
     this.#reset(sigma);
   }
 
-  // Fresh start: new random mean, reset covariance/paths, wider population (IPOP).
-  #reset(sigma) {
+  // Wider population, reset covariance and paths (IPOP). The mean continues from the best point
+  // found so far when one is given, so a restart keeps what the search has learned.
+  #reset(sigma, mean = null) {
     const { dim } = this;
     this.sigma = sigma;
-    this.mean = new Float64Array(dim);
-    for (let i = 0; i < dim; i++) this.mean[i] = gaussian(this.rng) * 0.8;
+    this.mean = mean
+      ? Float64Array.from(mean)
+      : Float64Array.from({ length: dim }, () => gaussian(this.rng) * 0.8);
     this.cov = new Float64Array(dim * dim);
     for (let i = 0; i < dim; i++) this.cov[i * dim + i] = 1;
     this.pc = new Float64Array(dim);
@@ -122,6 +125,12 @@ export class Cmaes {
     return candidates.map((c) => Array.from(c));
   }
 
+  // Swap one candidate of the last ask() before it is evaluated (e.g. injecting a saved brain), so
+  // tell() still sees the point that was actually driven rather than the one ask() returned.
+  replace(index, weights) {
+    if (this.lastAsked) this.lastAsked[index] = Float64Array.from(weights);
+  }
+
   // fitness: higher is better, in the same order as the last ask().
   tell(fitnesses) {
     if (!this.lastAsked) throw new Error('tell() before ask()');
@@ -164,7 +173,9 @@ export class Cmaes {
     psNorm = Math.sqrt(psNorm);
 
     const gen = this.generation + 1;
-    const hSigma = psNorm / Math.sqrt(1 - Math.pow(1 - this.cSigma, 2 * gen)) < 1.4 + (2 / (dim + 1)) * this.chiN ? 1 : 0;
+    // The whole (1.4 + 2/(dim+1)) term is scaled by chiN: ||ps|| is ~chiN, so leaving chiN out of the
+    // left factor keeps hSigma at 0 and kills the rank-one update.
+    const hSigma = psNorm / Math.sqrt(1 - Math.pow(1 - this.cSigma, 2 * gen)) < (1.4 + 2 / (dim + 1)) * this.chiN ? 1 : 0;
     for (let i = 0; i < dim; i++) {
       this.pc[i] = (1 - this.cC) * this.pc[i] + hSigma * Math.sqrt(this.cC * (2 - this.cC) * me) * step[i];
     }
@@ -188,18 +199,20 @@ export class Cmaes {
     this.generation = gen;
     this.decomp = null; // covariance changed, re-decompose next ask()
 
-    // IPOP restart: if nothing has improved for a while, start over with a fresh mean and a wider
-    // population. Safe because the caller carries its best brain across restarts (see Simulation).
+    // IPOP restart: if nothing has improved for a while, start over around the best point seen, with
+    // a wider population.
     const bestNow = Math.max(...fitnesses);
     const tol = 1e-9 * Math.max(1, Math.abs(this.bestEver));
     if (bestNow > this.bestEver + tol) {
       this.bestEver = bestNow;
       this.stale = 0;
     } else if (++this.stale >= this.patience) {
+      let bestIndex = 0;
+      fitnesses.forEach((f, i) => { if (f > fitnesses[bestIndex]) bestIndex = i; });
       this.stale = 0;
       this.restarts++;
       this.lambda = Math.min(this.maxLambda, this.lambda * 2);
-      this.#reset(this.sigma0);
+      this.#reset(this.sigma0, lastAsked[bestIndex]);
     }
   }
 }

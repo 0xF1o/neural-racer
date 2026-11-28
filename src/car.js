@@ -43,9 +43,30 @@ export class Car {
         d += Math.max(2, clearance * 0.9);
         if (d >= max) { d = max; break; }
       }
-      this.sensors[i] = d / max;
+      this.sensors[i] = Math.max(0, Math.min(d, this.#obstacleDistance(dx, dy))) / max;
     }
     return this.sensors;
+  }
+
+  // Distance along a ray to the nearest obstacle circle, or Infinity if the ray misses them all.
+  #obstacleDistance(dx, dy) {
+    let best = Infinity;
+    for (const o of this.track.obstacles) {
+      const ox = o.x - this.x, oy = o.y - this.y;
+      const proj = ox * dx + oy * dy;
+      if (proj <= 0) continue;
+      const half2 = o.r * o.r - (ox * ox + oy * oy - proj * proj);
+      if (half2 >= 0) best = Math.min(best, proj - Math.sqrt(half2));
+    }
+    return best;
+  }
+
+  #hitsObstacle() {
+    for (const o of this.track.obstacles) {
+      const r = o.r + CAR.halfWidth;
+      if ((this.x - o.x) ** 2 + (this.y - o.y) ** 2 < r * r) return true;
+    }
+    return false;
   }
 
   // Two extra inputs that local wall distances cannot express: how far off the centreline the car
@@ -76,20 +97,24 @@ export class Car {
 
     const near = this.#locate();
     this.hint = near.index;
-    if (near.dist > this.track.halfWidth - CAR.halfWidth) return (this.alive = false);
+    if (this.track.fieldAt(this.x, this.y) > this.track.halfWidth - CAR.halfWidth) return (this.alive = false);
+    if (this.#hitsObstacle()) return (this.alive = false);
     const L = this.track.length;
-    let ds = near.s - this.sPrev;
-    if (near.switched) {
-      // Crossed onto the other pass of a self-intersecting track: |ds| is huge, so the usual
-      // wrap rule would flip its sign at the half-lap knife edge. Take the direction from heading.
-      const sg = this.track.segs[near.index];
-      const forward = Math.cos(this.angle - Math.atan2(sg.uy, sg.ux)) >= 0;
-      ds = forward ? Math.abs(ds) : -Math.abs(ds);
-    } else {
-      if (ds > L / 2) ds -= L;
-      if (ds < -L / 2) ds += L;
+    // Only movement along the main loop is progress; a dead-end branch is drivable but gets you nowhere.
+    if (near.dist <= this.track.halfWidth) {
+      let ds = near.s - this.sPrev;
+      if (near.switched) {
+        // Crossed onto the other pass of a self-intersecting track: |ds| is huge, so the usual
+        // wrap rule would flip its sign at the half-lap knife edge. Take the direction from heading.
+        const sg = this.track.segs[near.index];
+        const forward = Math.cos(this.angle - Math.atan2(sg.uy, sg.ux)) >= 0;
+        ds = forward ? Math.abs(ds) : -Math.abs(ds);
+      } else {
+        if (ds > L / 2) ds -= L;
+        if (ds < -L / 2) ds += L;
+      }
+      this.progress += ds;
     }
-    this.progress += ds;
     this.sPrev = near.s;
     this.laps = Math.floor(this.progress / L);
     this.dist = near.dist;

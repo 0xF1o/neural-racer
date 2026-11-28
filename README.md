@@ -12,7 +12,7 @@ python3 -m http.server 8123
 
 Then open <http://localhost:8123>. No build step, no dependencies.
 
-**Controls:** `1`–`4` speed (1×, 5×, 25×, 100×) · `space` pause · `R` new run.
+**Controls:** `1`–`5` speed (1×, 5×, 25×, 100×, Max) · `space` pause · `R` new run.
 
 ## How it learns
 
@@ -29,19 +29,29 @@ what lets you commit to the shortcut.
 (0–4) and the neurons per layer (1–16). Changing either starts a fresh run, since a different shape
 is a different brain that has to be trained from scratch.
 
-**Tracks:** pick one from the dropdown — Speedway, Serpent, Twister, Hairpins, Figure 8, or Random
-(a fresh drivable loop every run). Switching track **keeps the population and its generation** and just
-puts those brains on the new layout, so you can watch a trained population try a track it has never
-seen. Only **New run** (or `R`, or changing the brain shape) throws the brains away. The fitness chart
-starts over on a track switch, because distances are not comparable between tracks.
+**Tracks:** pick one from the dropdown — Speedway, Serpent, Twister, Hairpins, Figure 8, Labyrinth,
+Catacombs, Gauntlet, or Random (a fresh drivable loop every run). Switching track **keeps the
+population and its generation** and just puts those brains on the new layout, so you can watch a
+trained population try a track it has never seen. Only **New run** (or `R`, or changing the brain
+shape) throws the brains away. The fitness chart starts over on a track switch, because distances are
+not comparable between tracks.
+
+Labyrinth and Catacombs are generated from a grid maze: the lap follows one long winding cycle and
+the other maze corridors hang off it as real, drivable **dead ends**. They cost the car the 4-second
+idle timeout rather than a wall, so a wrong turn is survivable but never profitable. Gauntlet adds
+**pillars**: the sensors see them, they sit on the track with a car-sized gap, and touching one ends
+the run.
 
 **Target:** 1, 3, 5 or 10 laps. The time cap scales with it (20s per lap), so a finisher is never cut
 off. Switching target keeps the brains, like switching track.
 
-**Champion:** the best lap of a session is saved automatically (browser storage) with the brain
-shape, track and target it was trained for. **Load** drops it into the current run, **Download**
-exports it as JSON, **Forget** deletes it. A champion trained for a different brain shape is greyed
-out rather than silently mismatched.
+**Champion:** the best lap **of the current task** — that track at that target — is saved
+automatically (browser storage) with the brain shape it was trained for, and switching track or target
+shows the champion of the task you switched to. Lap times are not comparable between tracks, so a
+fast lap on Speedway never overwrites one on the Figure 8. **Load** drops it into the current run,
+**Download** exports it as JSON, **Forget** deletes it. A champion trained for a different brain
+shape is greyed out rather than silently mismatched. Records saved by older versions are migrated to
+their task on first load.
 
 **Inspect a car:** click or tap any car on the track to watch *its* brain in the panel; click empty
 space to go back to following the leader.
@@ -55,8 +65,11 @@ space to go back to following the leader.
   ranked partner crossed with the champion instead of a tournament-picked pair. No tournament means no
   weak parent is ever ignored, which makes it the fastest to iterate and the weakest at the peak.
 - **CMA-ES** — adapts a full covariance matrix over the weights. Reaches a better lap and, more
-  importantly, reaches it *reliably*. Includes IPOP restarts: if it stops improving for 60
-  generations it restarts with a wider population, carrying the best brain across so nothing is lost.
+  importantly, reaches it *reliably*. Includes IPOP restarts: if it stops improving for 300
+  generations it starts again around the best brain found, with a wider population.
+  It is only offered for brains of up to 150 weights: the covariance eigendecomposition is O(dim³)
+  and runs on the UI thread, so a 4×16 brain (994 weights) would block the page for over a minute
+  per generation — and a population of 60 could not estimate a covariance that wide anyway.
 
 Measured over three seeds on Serpent, equal wall-clock budget:
 
@@ -102,9 +115,9 @@ inhibits), and the line under it shows what it is currently asking for (steer, g
 
 | File | What it does |
 | --- | --- |
-| `src/track.js` | Tracks (presets, random loops, the figure 8), nearest-point lookup and the distance field used for sensors and collisions |
+| `src/track.js` | Tracks (presets, random loops, the figure 8, grid mazes with dead ends, obstacles), nearest-point lookup and the distance field used for sensors and collisions |
 | `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
-| `src/car.js` | Car physics, sensor ray marching, lap and crash detection |
+| `src/car.js` | Car physics, sensor ray marching (walls and obstacles), lap and crash detection |
 | `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES) |
 | `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
 | `src/champion.js` | Best-brain storage in localStorage, plus JSON download |

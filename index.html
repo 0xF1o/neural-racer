@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="game"></canvas>
+  <canvas id="game" role="img" aria-label="Race track with the evolving population of cars"></canvas>
 
   <div id="left">
     <aside id="hud" class="panel">
@@ -59,7 +59,7 @@
         <label for="width">Neurons per layer <output id="width-out">8</output></label>
         <input id="width" type="range" min="1" max="16" step="1" value="8">
       </div>
-      <canvas id="brain"></canvas>
+      <canvas id="brain" role="img" aria-label="Diagram of the network driving the selected car"></canvas>
       <p class="hint" id="net-io">&mdash;</p>
       <p class="hint">Node = activation, line = weight (cyan excites, red inhibits). Click a car to watch its brain.</p>
     </section>
@@ -70,10 +70,11 @@
     <button data-speed="5">5&times;</button>
     <button data-speed="25">25&times;</button>
     <button data-speed="100">100&times;</button>
+    <button data-speed="600" title="Run as fast as the 600 steps-per-frame cap allows">Max</button>
     <button id="pause">Pause</button>
     <button id="reset">Reset</button>
   </div>
-  <p id="keys">1&ndash;4 speed &middot; space pause &middot; R new run</p>
+  <p id="keys">1&ndash;5 speed &middot; space pause &middot; R new run</p>
 
   <script type="module" src="src/main.js"></script>
 </body>

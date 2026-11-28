@@ -47,7 +47,9 @@ export class Track {
     this.halfWidth = halfWidth;
     this.paths = [points, ...branches];
     this.obstacles = obstacles;
-    ({ segs: this.segs, length: this.length } = makeSegs(points));
+    const { segs, length } = makeSegs(points);
+    this.segs = segs;
+    this.length = length;
     this.fieldSegs = [this.segs, ...branches.map((path) => makeSegs(path, false).segs)].flat();
     this.reach = halfWidth + 120; // the field saturates here; nothing alive needs a farther wall
     this.field = this.#buildField(2);

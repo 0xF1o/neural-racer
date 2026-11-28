@@ -8,11 +8,11 @@ const OLD_KEY = 'neural-racer-champion-v1';
 // champion.js only touches localStorage inside its functions, so a stub is enough for Node.
 const memory = () => {
   const data = new Map();
-  globalThis.localStorage = {
+  globalThis.localStorage = /** @type {any} */ ({
     getItem: (k) => (data.has(k) ? data.get(k) : null),
     setItem: (k, v) => data.set(k, String(v)),
     removeItem: (k) => data.delete(k),
-  };
+  });
   return data;
 };
 

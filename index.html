@@ -13,9 +13,8 @@
   <div id="left">
     <aside id="hud" class="panel">
       <h1>Neural <span>Racer</span></h1>
-      <label class="picker">Track
-        <select id="track" title="Switching track keeps the current brains; New run resets them"></select>
-      </label>
+      <div class="picker">Tracks</div>
+      <div id="tracks" class="chips" title="Pick one or more. Every brain drives all of them at once, so it learns the tracks together. Switching keeps the current brains."></div>
       <label class="picker">Target
         <select id="laps" title="How far a car must drive to count as finished. Keeps the current brains.">
           <option value="1">1 lap</option>
@@ -38,7 +37,7 @@
       <div class="stat"><span id="record-label">Record lap</span><b id="record">&mdash;</b></div>
       <div class="stat"><span>Time</span><b id="time">0.0 s</b></div>
       <canvas id="chart" width="480" height="108"></canvas>
-      <p class="hint" id="chart-hint">Best and mean distance per generation. Dashed line = one lap.</p>
+      <p class="hint" id="chart-hint">Best and mean distance per generation. Dashed line = one lap on every track.</p>
     </aside>
 
     <section id="champion" class="panel">

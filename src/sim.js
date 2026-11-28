@@ -7,11 +7,16 @@ import { mulberry32 } from './rng.js';
 // -> steer, gas.
 export const sizesFor = (hidden = 1, width = 8) => [CAR.inputs, ...new Array(hidden).fill(width), 2];
 export const NET_SIZES = sizesFor();
+/** @typedef {import('./track.js').Track} Track */
+/** @typedef {import('./cmaes.js').Cmaes} Cmaes */
 const HISTORY_CAP = 400;
 
 export class Simulation {
-  constructor({ track = defaultTrack(), popSize = 60, seed = 7, targetLaps = 1, maxTime = 20 * targetLaps, netSizes = NET_SIZES, breeding = 'ga', optimiser = null } = {}) {
-    this.track = track;
+  // Every brain races once per track, so a generation has popSize * tracks.length cars and one
+  // fitness per brain: the sum of what it did on each track.
+  /** @param {{ track?: Track, tracks?: Track[], popSize?: number, seed?: number, targetLaps?: number, maxTime?: number, netSizes?: number[], breeding?: string, optimiser?: Cmaes | null }} [options] */
+  constructor({ track, tracks, popSize = 60, seed = 7, targetLaps = 1, maxTime = 20 * targetLaps, netSizes = NET_SIZES, breeding = 'ga', optimiser = null } = {}) {
+    this.tracks = tracks ?? [track ?? defaultTrack()];
     this.popSize = popSize;
     this.targetLaps = targetLaps;
     this.maxTime = maxTime;
@@ -23,32 +28,45 @@ export class Simulation {
     this.time = 0;
     this.history = [];
     this.done = false;
+    this.nets = [];
     this.cars = [];
     this.spawn(this.#initialNets());
   }
+
+  get track() { return this.tracks[0]; }
+  get lapDistance() { return this.tracks.reduce((sum, t) => sum + t.length, 0); }
 
   #initialNets() {
     if (!this.optimiser) return Array.from({ length: this.popSize }, () => Net.random(this.netSizes, this.rng));
     return this.optimiser.ask().map((weights) => new Net(this.netSizes, weights));
   }
 
-  // Every car starts in the same state so fitness is comparable and elites are stable.
+  // Cars are ordered brain-major: the i-th brain's cars are cars[i*T .. i*T+T-1].
   spawn(nets) {
-    const p = this.track.pointAt(0);
-    const s = this.track.nearest(p.x, p.y).s;
-    this.cars = nets.map((net) => new Car(net, p.x, p.y, p.angle, s, this.track));
+    this.nets = nets;
+    this.cars = nets.flatMap((net) => this.tracks.map((track) => {
+      const p = track.pointAt(0);
+      return new Car(net, p.x, p.y, p.angle, track.nearest(p.x, p.y).s, track);
+    }));
     this.time = 0;
     this.done = false;
   }
 
-  // Keep the brains but change the task (track and/or number of laps). The race restarts and the
+  carsOn(trackIndex) {
+    const step = this.tracks.length, out = [];
+    for (let i = trackIndex; i < this.cars.length; i += step) out.push(this.cars[i]);
+    return out;
+  }
+
+  // Keep the brains but change the task (tracks and/or number of laps). The race restarts and the
   // per-generation history starts over, because distances are not comparable across tasks.
-  retask({ track = this.track, targetLaps = this.targetLaps } = {}) {
-    this.track = track;
+  /** @param {{ track?: Track, tracks?: Track[], targetLaps?: number }} [options] */
+  retask({ track, tracks, targetLaps = this.targetLaps } = {}) {
+    this.tracks = tracks ?? (track ? [track] : this.tracks);
     this.targetLaps = targetLaps;
     this.maxTime = 20 * targetLaps; // a good lap is ~7s, so this never cuts a finisher off
     this.history = [];
-    this.spawn(this.cars.map((car) => car.net));
+    this.spawn(this.nets);
   }
 
   retrack(track) {
@@ -60,12 +78,11 @@ export class Simulation {
   step(dt) {
     if (this.done) return;
     this.time += dt;
-    const target = this.targetLaps * this.track.length;
     let racing = 0;
     for (const car of this.cars) {
       if (!car.alive || car.finished) continue;
       car.update(dt);
-      if (car.alive && car.progress >= target) {
+      if (car.alive && car.progress >= this.targetLaps * car.track.length) {
         car.finished = true;
         car.finishTime = car.age;
       }
@@ -78,7 +95,22 @@ export class Simulation {
   // Distance alone saturates at maxSpeed * maxTime, which stalls evolution once cars survive.
   score(car) {
     if (!car.finished) return Math.max(0, car.progress);
-    return this.targetLaps * this.track.length + (this.maxTime - car.finishTime) * 1000;
+    return this.targetLaps * car.track.length + (this.maxTime - car.finishTime) * 1000;
+  }
+
+  // One entry per brain, summing its cars. `time` is only set when it finished every track.
+  #results() {
+    const n = this.tracks.length;
+    return this.nets.map((net, i) => {
+      const cars = this.cars.slice(i * n, (i + 1) * n);
+      let score = 0, progress = 0, time = 0, finished = true;
+      for (const car of cars) {
+        score += this.score(car);
+        progress += Math.max(0, car.progress);
+        if (car.finished) time += car.finishTime; else finished = false;
+      }
+      return { net, cars, score, progress, finished, time: finished ? time : null };
+    });
   }
 
   get alive() {
@@ -86,9 +118,12 @@ export class Simulation {
     for (const car of this.cars) if (car.alive && !car.finished) n++;
     return n;
   }
+  get bestProgress() {
+    return Math.max(0, ...this.#results().map((r) => r.progress));
+  }
   get bestLap() {
     let best = null;
-    for (const car of this.cars) if (car.finished && (best === null || car.finishTime < best)) best = car.finishTime;
+    for (const r of this.#results()) if (r.time != null && (best === null || r.time < best)) best = r.time;
     return best;
   }
 
@@ -103,14 +138,17 @@ export class Simulation {
     return best;
   }
 
-  get leader() {
-    let best = null;
-    for (const car of this.cars) {
-      if (!car.alive || car.finished) continue;
-      if (!best || car.progress > best.progress) best = car;
-    }
-    return best ?? this.cars.reduce((a, b) => (this.score(b) > this.score(a) ? b : a));
+  // The best car on each track: the brain that is leading overall, or a racing car if one exists.
+  leaders() {
+    const results = this.#results();
+    return this.tracks.map((_, t) => {
+      const racing = results.filter((r) => r.cars[t].alive && !r.cars[t].finished);
+      const pool = racing.length ? racing : results;
+      return pool.reduce((a, b) => (b.score > a.score ? b : a)).cars[t];
+    });
   }
+
+  get leader() { return this.leaders()[0]; }
 
   get bestEver() {
     let best = 0;
@@ -121,18 +159,17 @@ export class Simulation {
   // The best brain seen so far, with what it was trained for. Updated on every new record lap.
   champion() {
     let best = null;
-    for (const car of this.cars) {
-      if (!car.finished) continue;
-      if (!best || car.finishTime < best.lapTime) best = car;
+    for (const r of this.#results()) {
+      if (r.time == null) continue;
+      if (!best || r.time < best.lapTime) best = { weights: r.net.weights.slice(), sizes: r.net.sizes.slice(), lapTime: r.time, laps: this.targetLaps };
     }
-    if (!best) return null;
-    return { weights: best.net.weights.slice(), sizes: best.net.sizes.slice(), lapTime: best.finishTime, laps: this.targetLaps };
+    return best;
   }
 
   // Put a saved brain into this run, ahead of the current population.
   loadChampion(weights) {
     if (weights.length !== Net.sizeOf(this.netSizes)) return false;
-    this.spawn(this.cars.map((car, i) => (i === 0 ? new Net(this.netSizes, weights.slice()) : car.net)));
+    this.spawn(this.nets.map((net, i) => (i === 0 ? new Net(this.netSizes, weights.slice()) : net)));
     if (this.optimiser) this.optimiser.replace(0, weights);
     return true;
   }
@@ -142,13 +179,13 @@ export class Simulation {
     let best = ranked[(this.rng() * n) | 0];
     for (let i = 0; i < 2; i++) {
       const other = ranked[(this.rng() * n) | 0];
-      if (this.score(other) > this.score(best)) best = other;
+      if (other.score > best.score) best = other;
     }
     return best;
   }
 
   #breed(ranked) {
-    const nets = ranked.slice(0, 2).map((car) => car.net.clone());
+    const nets = ranked.slice(0, 2).map((r) => r.net.clone());
     while (nets.length < this.popSize) {
       const a = this.#pick(ranked), b = this.#pick(ranked);
       nets.push(Net.crossover(a.net, b.net, this.rng).mutate(0.12, 0.4, this.rng));
@@ -169,10 +206,11 @@ export class Simulation {
   }
 
   evolve() {
-    const scores = this.cars.map((car) => this.score(car)); // ask order, for the optimiser
-    const ranked = this.cars.slice().sort((a, b) => this.score(b) - this.score(a));
-    const mean = ranked.reduce((sum, c) => sum + Math.max(0, c.progress), 0) / ranked.length;
-    this.history.push({ gen: this.generation, best: Math.max(0, ranked[0].progress), mean, lapTime: this.bestLap });
+    const results = this.#results();
+    const scores = results.map((r) => r.score); // ask order, for the optimiser
+    const ranked = results.slice().sort((a, b) => b.score - a.score);
+    const mean = ranked.reduce((sum, r) => sum + r.progress, 0) / ranked.length;
+    this.history.push({ gen: this.generation, best: Math.max(0, ...results.map((r) => r.progress)), mean, lapTime: this.bestLap });
     if (this.history.length > HISTORY_CAP) this.#thin();
 
     const nets = this.optimiser ? this.#nextFromOptimiser(scores) : this.breeding === 'neuro' ? this.#neuroBreed(ranked) : this.#breed(ranked);

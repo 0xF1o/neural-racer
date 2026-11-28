@@ -6,6 +6,11 @@
   "description": "2D racing game where neural networks learn to drive the track",
   "scripts": {
     "start": "python3 -m http.server 8123",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "typecheck": "tsc -p jsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
   }
 }

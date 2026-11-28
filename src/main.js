@@ -5,12 +5,13 @@ import { Net } from './net.js';
 import { Renderer } from './render.js';
 import { NetView } from './netview.js';
 import { Champion } from './champion.js';
+import { nextSteps } from './pace.js';
 
-let trackName = 'Serpent';
-let track = makeTrack(trackName);
-const renderer = new Renderer(document.getElementById('game'), track);
+let trackNames = ['Serpent']; // one or more; every brain trains on all of them at once
+let tracks = trackNames.map((name) => makeTrack(name));
+const renderer = new Renderer(document.getElementById('game'));
 const netView = new NetView(document.getElementById('brain'));
-const chart = document.getElementById('chart');
+const chart = /** @type {HTMLCanvasElement} */ (document.getElementById('chart'));
 const chartCtx = chart.getContext('2d');
 
 const SPEEDS = [1, 5, 25, 100, 600]; // 600 steps per frame is the loop's cap, so this is Max
@@ -27,9 +28,12 @@ let paused = false;
 let acc = 0;
 let selected = null; // car being inspected, null = follow the leader
 const histories = new Map(); // per-task learning curves, so switching back restores the chart
-const taskKey = () => `${trackName}|${task.laps}`;
+const taskKey = () => `${trackNames.slice().sort().join('+')}|${task.laps}`;
 
+// IDs are static in index.html, so a loose return type saves a per-element lookup table.
+/** @param {string} id @returns {any} */
 const el = (id) => document.getElementById(id);
+const speedButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-speed]'));
 const hud = { gen: el('gen'), alive: el('alive'), best: el('best'), lap: el('lap'), record: el('record'), time: el('time'), netIo: el('net-io') };
 const signed = (v) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
 const meters = (px) => Math.round(px / 4);
@@ -40,23 +44,20 @@ function buildSim() {
   const sizes = sizesFor(arch.hidden, arch.width);
   const seed = (Math.random() * 1e9) | 0;
   const optimiser = breeding.kind === 'cma' ? new Cmaes({ dim: Net.sizeOf(sizes), popSize: POP, seed }) : null;
-  return new Simulation({ track, popSize: POP, seed, netSizes: sizes, targetLaps: task.laps, breeding: breeding.kind, optimiser });
+  return new Simulation({ tracks, popSize: POP, seed, netSizes: sizes, targetLaps: task.laps, breeding: breeding.kind, optimiser });
 }
 
 function newRun() {
-  track = makeTrack(trackName);
-  renderer.setTrack(track);
+  tracks = trackNames.map((name) => makeTrack(name));
   sim = buildSim();
   selected = null;
   acc = 0;
 }
 
-function switchTrack(name) {
+function switchTracks() {
   histories.set(taskKey(), sim.history);
-  trackName = name;
-  track = makeTrack(trackName);
-  renderer.setTrack(track);
-  sim.retask({ track });
+  tracks = trackNames.map((name) => makeTrack(name));
+  sim.retask({ tracks });
   sim.history = histories.get(taskKey()) ?? [];
   selected = null;
   acc = 0;
@@ -74,8 +75,9 @@ function switchLaps(laps) {
 
 function setSpeed(value) {
   speed = value;
+  acc = 0; // drop the banked steps, so the new speed starts on the next frame instead of draining the old one
   paused = false;
-  document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('active', +b.dataset.speed === value));
+  speedButtons.forEach((b) => b.classList.toggle('active', +b.dataset.speed === value));
   el('pause').classList.remove('active');
 }
 
@@ -85,16 +87,16 @@ function setPaused(value) {
 }
 
 function updateHud() {
-  const best = Math.max(0, ...sim.cars.map((c) => c.progress));
+  const best = sim.bestProgress;
   hud.gen.textContent = sim.generation;
   hud.alive.textContent = `${sim.alive}/${sim.cars.length}`;
   hud.best.textContent = `${meters(best)} m`;
   hud.lap.textContent = seconds(sim.bestLap ?? sim.history.at(-1)?.lapTime);
   hud.record.textContent = seconds(sim.recordLap);
   hud.time.textContent = `${sim.time.toFixed(1)} s`;
-  const single = sim.targetLaps === 1;
-  el('lap-label').textContent = single ? 'Best lap' : `Best ${sim.targetLabel}`;
-  el('record-label').textContent = single ? 'Record lap' : `Record ${sim.targetLabel}`;
+  const scope = sim.tracks.length > 1 ? 'all tracks' : sim.targetLaps === 1 ? 'lap' : sim.targetLabel;
+  el('lap-label').textContent = `Best ${scope}`;
+  el('record-label').textContent = `Record ${scope}`;
   drawChart();
 }
 
@@ -104,6 +106,7 @@ function drawChart() {
   chartCtx.clearRect(0, 0, w, h);
   const hist = sim.history;
   if (hist.length < 2) return;
+  const scope = sim.tracks.length > 1 ? 'all tracks' : sim.targetLabel;
   const x = (i) => (i / (hist.length - 1)) * (w - 4) + 2;
   const times = hist.map((p) => p.lapTime).filter((t) => t != null);
 
@@ -121,17 +124,17 @@ function drawChart() {
     });
     chartCtx.stroke();
     const latest = times[times.length - 1];
-    el('chart-hint').textContent = `Best ${sim.targetLabel} time per generation — latest ${latest.toFixed(2)}s, best ${lo.toFixed(2)}s.`;
+    el('chart-hint').textContent = `Best ${scope} time per generation — latest ${latest.toFixed(2)}s, best ${lo.toFixed(2)}s.`;
     return;
   }
 
-  const max = Math.max(track.length, sim.bestEver) * 1.05;
+  const max = Math.max(sim.lapDistance, sim.bestEver) * 1.05;
   const y = (v) => h - 3 - (v / max) * (h - 8);
   chartCtx.setLineDash([2, 3]);
   chartCtx.strokeStyle = 'rgba(120, 170, 255, 0.35)';
   chartCtx.beginPath();
-  chartCtx.moveTo(0, y(track.length));
-  chartCtx.lineTo(w, y(track.length));
+  chartCtx.moveTo(0, y(sim.lapDistance));
+  chartCtx.lineTo(w, y(sim.lapDistance));
   chartCtx.stroke();
   chartCtx.setLineDash([]);
 
@@ -145,17 +148,35 @@ function drawChart() {
   chartCtx.beginPath();
   hist.forEach((p, i) => (i ? chartCtx.lineTo(x(i), y(p.best)) : chartCtx.moveTo(x(i), y(p.best))));
   chartCtx.stroke();
-  el('chart-hint').textContent = 'Best and mean distance per generation. Dashed line = one lap.';
+  el('chart-hint').textContent = 'Best and mean distance per generation. Dashed line = one lap on every track.';
 }
 
-document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => setSpeed(+b.dataset.speed)));
+speedButtons.forEach((b) => b.addEventListener('click', () => setSpeed(+b.dataset.speed)));
 el('pause').addEventListener('click', () => setPaused(!paused));
 el('reset').addEventListener('click', newRun);
 
-const trackSelect = el('track');
-for (const name of TRACK_NAMES) trackSelect.append(new Option(name, name));
-trackSelect.value = trackName;
-trackSelect.addEventListener('change', () => switchTrack(trackSelect.value));
+// Track chips: click to add or remove. At least one stays on; the brains survive every change.
+const trackChips = el('tracks');
+const chips = new Map();
+for (const name of TRACK_NAMES) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = name;
+  button.addEventListener('click', () => toggleTrack(name));
+  trackChips.append(button);
+  chips.set(name, button);
+}
+function syncChips() {
+  for (const [name, button] of chips) button.classList.toggle('active', trackNames.includes(name));
+}
+function toggleTrack(name) {
+  const on = trackNames.includes(name);
+  if (on && trackNames.length === 1) return; // always keep one track selected
+  trackNames = on ? trackNames.filter((n) => n !== name) : [...trackNames, name];
+  syncChips();
+  switchTracks();
+}
+syncChips();
 const lapsSelect = el('laps');
 lapsSelect.value = String(task.laps);
 lapsSelect.addEventListener('change', () => switchLaps(+lapsSelect.value));
@@ -189,7 +210,7 @@ function maybeSaveChampion() {
   if (!best) return;
   const saved = Champion.load(taskKey());
   if (saved && saved.lapTime <= best.lapTime) return;
-  Champion.save(taskKey(), { ...best, track: trackName });
+  Champion.save(taskKey(), { ...best, track: trackNames.join(' + ') });
   renderChampion();
 }
 
@@ -258,9 +279,8 @@ function frame(now) {
   const elapsed = Math.min(0.25, (now - last) / 1000);
   last = now;
   if (!paused) {
-    acc += elapsed * 60 * speed;
-    const steps = Math.min(Math.floor(acc), 600);
-    acc -= steps;
+    const [steps, bank] = nextSteps(acc, elapsed, speed);
+    acc = bank;
     try {
       for (let i = 0; i < steps; i++) {
         sim.step(1 / 60);
@@ -283,5 +303,5 @@ function frame(now) {
   }
   updateHud();
 }
-window.__racer = { get sim() { return sim; }, setSpeed, renderer, get selected() { return selected; } };
+/** @type {any} */ (window).__racer = { get sim() { return sim; }, setSpeed, renderer, get selected() { return selected; } };
 requestAnimationFrame(frame);

@@ -95,6 +95,33 @@ iframe, object, embed {
   outline: 1px solid var(--accent);
 }
 
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -4px 0 10px;
+}
+
+.chips button {
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 10px;
+  color: var(--dim);
+  background: rgba(5, 9, 16, 0.7);
+  border: 1px solid rgba(120, 170, 255, 0.18);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chips button:hover { color: var(--text); border-color: rgba(120, 170, 255, 0.4); }
+
+.chips button.active {
+  color: #06121c;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
 .stat {
   display: flex;
   justify-content: space-between;

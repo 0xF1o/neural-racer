@@ -12,7 +12,9 @@ python3 -m http.server 8123
 
 Then open <http://localhost:8123>. No build step, no dependencies.
 
-**Controls:** `1`–`5` speed (1×, 5×, 25×, 100×, Max) · `space` pause · `R` new run.
+**Controls:** `1`–`5` speed (1×, 5×, 25×, 100×, Max) · `space` pause · `R` new run. Max runs at most
+600 steps per frame — the simulation, not the drawing, is what sets that ceiling (~22ms of physics for
+600 steps × 60 cars on one track).
 
 ## How it learns
 
@@ -29,12 +31,19 @@ what lets you commit to the shortcut.
 (0–4) and the neurons per layer (1–16). Changing either starts a fresh run, since a different shape
 is a different brain that has to be trained from scratch.
 
-**Tracks:** pick one from the dropdown — Speedway, Serpent, Twister, Hairpins, Figure 8, Labyrinth,
-Catacombs, Gauntlet, or Random (a fresh drivable loop every run). Switching track **keeps the
-population and its generation** and just puts those brains on the new layout, so you can watch a
-trained population try a track it has never seen. Only **New run** (or `R`, or changing the brain
-shape) throws the brains away. The fitness chart starts over on a track switch, because distances are
-not comparable between tracks.
+**Tracks:** click the chips — Speedway, Serpent, Twister, Hairpins, Figure 8, Labyrinth, Catacombs,
+Gauntlet, or Random (a fresh drivable loop every run). Pick **several and the population trains on all
+of them at once**: every brain drives one car per selected track, so a generation has `60 × tracks`
+cars but still 60 brains. A brain's fitness is the sum of what it did on each track, so it cannot
+specialise — it has to work everywhere. Changing the selection **keeps the population and its
+generation** and just puts those brains on the new layouts, so you can watch a trained population try
+a track it has never seen. Only **New run** (or `R`, or changing the brain shape) throws the brains
+away. The fitness chart starts over on a track change, because distances are not comparable between
+tasks.
+
+Training on several tracks is what makes a brain generalise: one track is a single layout to memorise,
+five are a driving problem. It is also slower per generation (five times the cars), so the usual
+progression is to learn on one track and then add the ones you care about.
 
 Labyrinth and Catacombs are generated from a grid maze: the lap follows one long winding cycle and
 the other maze corridors hang off it as real, drivable **dead ends**. They cost the car the 4-second
@@ -43,12 +52,13 @@ idle timeout rather than a wall, so a wrong turn is survivable but never profita
 the run.
 
 **Target:** 1, 3, 5 or 10 laps. The time cap scales with it (20s per lap), so a finisher is never cut
-off. Switching target keeps the brains, like switching track.
+off. Switching target keeps the brains, like switching tracks.
 
-**Champion:** the best lap **of the current task** — that track at that target — is saved
-automatically (browser storage) with the brain shape it was trained for, and switching track or target
-shows the champion of the task you switched to. Lap times are not comparable between tracks, so a
-fast lap on Speedway never overwrites one on the Figure 8. **Load** drops it into the current run,
+**Champion:** the best lap **of the current task** — that track (or set of tracks) at that target — is
+saved automatically (browser storage) with the brain shape it was trained for, and switching track or
+target shows the champion of the task you switched to. Lap times are not comparable between tasks, so
+a fast lap on Speedway never overwrites one on the Figure 8, and with several tracks selected the
+champion is the best **total** over all of them. **Load** drops it into the current run,
 **Download** exports it as JSON, **Forget** deletes it. A champion trained for a different brain
 shape is greyed out rather than silently mismatched. Records saved by older versions are migrated to
 their task on first load.
@@ -91,7 +101,8 @@ physics do not police it: if the network finds it, it gets the distance. (Progre
 the centreline, so a shortcut is worth exactly the distance saved.)
 
 1. 60 cars spawn on the same spot. Every step each car reads its sensors, feeds them forward through
-   its network and moves.
+   its network and moves. With several tracks selected, each brain drives one car on each of them, so
+   the same weights face every layout in the same generation.
 2. A car dies when its body touches the wall, or when it has made no progress for 4 seconds. A car
    that reaches the target distance (one lap) is finished and parked for the rest of the generation.
 3. The generation ends as soon as nobody is still racing — everyone crashed or finished. The 20 second
@@ -101,7 +112,9 @@ the centreline, so a shortcut is worth exactly the distance saved.)
    parent in turn and injects 20% fresh brains.)
 5. Fitness is **lap time**: finishers always outrank non-finishers, and among finishers the quicker
    lap wins. Non-finishers are ranked by distance, so the population first learns "don't crash",
-   then "finish", then "finish faster".
+   then "finish", then "finish faster". On several tracks a brain only counts as a finisher when it
+   finished all of them, and its time is the **total** — so selection rewards consistency across the
+   layouts rather than one lucky lap.
 
 Scoring lap time rather than "distance in 20 seconds" is what stops the learning from flattening out.
 Distance saturates at `maxSpeed × maxTime`, so once cars survive the full window every one of them
@@ -118,15 +131,17 @@ inhibits), and the line under it shows what it is currently asking for (steer, g
 | `src/track.js` | Tracks (presets, random loops, the figure 8, grid mazes with dead ends, obstacles), nearest-point lookup and the distance field used for sensors and collisions |
 | `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
 | `src/car.js` | Car physics, sensor ray marching (walls and obstacles), lap and crash detection |
-| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES) |
+| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES); one brain per car per selected track |
 | `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
 | `src/champion.js` | Best-brain storage in localStorage, plus JSON download |
-| `src/render.js` | Canvas drawing: track, cars, leader's sensor rays |
+| `src/render.js` | Canvas drawing: a cell per track, cars, leaders' sensor rays |
 | `src/netview.js` | Canvas drawing of the leader's network: nodes, weights, activations |
 | `src/main.js` | Loop, speed multiplier, HUD and chart |
+| `src/pace.js` | Frame pacing: how many simulation steps a frame runs, without banking a backlog |
 
 The simulation is DOM-free, so it also runs in Node:
 
 ```bash
 npm test
+npm run typecheck # JSDoc types checked over the plain JS, no build step
 ```

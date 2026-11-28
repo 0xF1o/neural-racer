@@ -4,22 +4,41 @@ import { CAR } from './car.js';
 const CAR_COLORS = ['#ff6b6b', '#ffd166', '#4ecdc4', '#a78bfa', '#f472b6', '#7fd4ff', '#9ae66e', '#ff9f43'];
 
 export class Renderer {
-  constructor(canvas, track) {
+  constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.setTrack(track);
+    this.cells = [];
+    /** @type {import('./car.js').Car | null} */
+    this.selected = null;
     this.resize();
-  }
-
-  setTrack(track) {
-    this.track = track;
-    this.bounds = track.bounds();
   }
 
   resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = Math.floor(window.innerWidth * dpr);
     this.canvas.height = Math.floor(window.innerHeight * dpr);
+    const panel = document.getElementById('left'); // keep the tracks out from under the HUD
+    this.gutter = panel ? (panel.getBoundingClientRect().right + 12) * dpr : 0;
+    this.bottom = 70 * dpr; // and above the speed controls
+  }
+
+  // One cell per track, in as many columns as keeps the cells roughly square.
+  #layout(tracks) {
+    const { canvas } = this;
+    const cols = tracks.length <= 3 ? tracks.length : Math.ceil(Math.sqrt(tracks.length));
+    const rows = Math.ceil(tracks.length / cols);
+    const left = Math.min(this.gutter, canvas.width * 0.4);
+    const cw = (canvas.width - left) / cols, ch = (canvas.height - this.bottom) / rows;
+    return tracks.map((track, i) => {
+      const b = track.bounds();
+      const scale = Math.min(cw / b.width, ch / b.height) * 0.92;
+      const x = left + (i % cols) * cw, y = Math.floor(i / cols) * ch;
+      return {
+        track, index: i, x, y, w: cw, h: ch, scale,
+        offsetX: x + (cw - b.width * scale) / 2 - b.minX * scale,
+        offsetY: y + (ch - b.height * scale) / 2 - b.minY * scale,
+      };
+    });
   }
 
   draw(sim) {
@@ -28,27 +47,25 @@ export class Renderer {
     ctx.fillStyle = '#070a12';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const b = this.bounds;
-    const scale = Math.min(canvas.width / b.width, canvas.height / b.height) * 0.9;
-    this.transform = {
-      scale,
-      offsetX: (canvas.width - b.width * scale) / 2 - b.minX * scale,
-      offsetY: (canvas.height - b.height * scale) / 2 - b.minY * scale,
-    };
-    ctx.setTransform(scale, 0, 0, scale, this.transform.offsetX, this.transform.offsetY);
-
-    this.#drawTrack();
-    this.#drawCars(sim, this.selected);
+    this.cells = this.#layout(sim.tracks);
+    const leaders = sim.leaders();
+    for (const cell of this.cells) {
+      ctx.setTransform(cell.scale, 0, 0, cell.scale, cell.offsetX, cell.offsetY);
+      this.#drawTrack(cell.track);
+      this.#drawCars(sim.carsOn(cell.index), leaders[cell.index], this.selected);
+    }
   }
 
   // Nearest alive car to a screen point, or null if the click was empty space.
   pick(clientX, clientY, sim, radius = 18) {
     const { canvas } = this;
     const dpr = canvas.width / (canvas.clientWidth || 1);
-    const x = (clientX * dpr - this.transform.offsetX) / this.transform.scale;
-    const y = (clientY * dpr - this.transform.offsetY) / this.transform.scale;
-    let best = null, bestD = (radius / this.transform.scale) ** 2;
-    for (const car of sim.cars) {
+    const px = clientX * dpr, py = clientY * dpr;
+    const cell = this.cells.find((c) => px >= c.x && px < c.x + c.w && py >= c.y && py < c.y + c.h);
+    if (!cell) return null;
+    const x = (px - cell.offsetX) / cell.scale, y = (py - cell.offsetY) / cell.scale;
+    let best = null, bestD = (radius / cell.scale) ** 2;
+    for (const car of sim.carsOn(cell.index)) {
       if (!car.alive) continue;
       const d = (car.x - x) ** 2 + (car.y - y) ** 2;
       if (d < bestD) { bestD = d; best = car; }
@@ -65,29 +82,29 @@ export class Renderer {
   }
 
   // Every path is stroked once per layer so branches merge into the loop without dark seams.
-  #strokePaths(closed) {
-    const { ctx, track } = this;
+  #strokePaths(track, closed) {
+    const { ctx } = this;
     for (const pts of track.paths) {
       this.#tracePath(pts, closed && pts === track.points);
       ctx.stroke();
     }
   }
 
-  #drawTrack() {
-    const { ctx, track } = this;
+  #drawTrack(track) {
+    const { ctx } = this;
     const hw = track.halfWidth;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const [color, width] of [['#101a30', hw * 2 + 18], ['#3a5a9a', hw * 2 + 6], ['#10161f', hw * 2]]) {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
-      this.#strokePaths(true);
+      this.#strokePaths(track, true);
     }
 
     ctx.setLineDash([5, 16]);
     ctx.strokeStyle = 'rgba(160, 200, 255, 0.12)';
     ctx.lineWidth = 1.5;
-    this.#strokePaths(true);
+    this.#strokePaths(track, true);
     ctx.setLineDash([]);
 
     for (const o of track.obstacles) {
@@ -121,11 +138,10 @@ export class Renderer {
     }
   }
 
-  #drawCars(sim, selected) {
+  #drawCars(cars, leader, selected) {
     const { ctx } = this;
-    const leader = sim.leader;
 
-    if (leader) {
+    if (leader && leader.alive) {
       ctx.strokeStyle = 'rgba(180, 220, 255, 0.22)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -138,8 +154,8 @@ export class Renderer {
       ctx.stroke();
     }
 
-    for (let i = 0; i < sim.cars.length; i++) {
-      const car = sim.cars[i];
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
       if (!car.alive) continue;
       const cos = Math.cos(car.angle), sin = Math.sin(car.angle);
       const at = (fx, fy) => [car.x + fx * cos - fy * sin, car.y + fx * sin + fy * cos];

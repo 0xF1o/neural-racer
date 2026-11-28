@@ -47,7 +47,8 @@ function jacobi(source, n, sweeps = 12) {
 // CMA-ES, (mu/mu_w, lambda) variant with full covariance, over a flat weight vector.
 // Maximises the fitness it is told; internally everything is a minimisation of -fitness.
 export class Cmaes {
-  constructor({ dim, popSize = 60, seed = 1, sigma = 0.8, patience = 300, maxLambda = 120 } = {}) {
+  /** @param {{ dim: number, popSize?: number, seed?: number, sigma?: number, patience?: number, maxLambda?: number }} options */
+  constructor({ dim, popSize = 60, seed = 1, sigma = 0.8, patience = 300, maxLambda = 120 }) {
     this.dim = dim;
     this.lambda = Math.max(2, popSize);
     this.baseLambda = this.lambda;

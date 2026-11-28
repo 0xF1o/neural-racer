@@ -333,3 +333,48 @@ test('champion can be saved from a run and loaded into another', () => {
   assert.deepEqual(other.cars[0].net.weights, champ.weights, 'champion must be car 0');
   assert.equal(other.loadChampion(new Array(champ.weights.length + 1).fill(0)), false, 'wrong shape is rejected');
 });
+
+test('one population trains on several tracks at once', () => {
+  const tracks = [makeTrack('Serpent'), makeTrack('Gauntlet')];
+  const sim = new Simulation({ tracks, seed: 6, popSize: 8, maxTime: 2 });
+  assert.equal(sim.tracks.length, 2);
+  assert.equal(sim.cars.length, 16, 'one car per brain per track');
+  assert.equal(sim.carsOn(0).length, 8);
+  assert.equal(sim.cars[0].track, tracks[0]);
+  assert.equal(sim.cars[1].track, tracks[1]);
+  assert.equal(sim.cars[0].net, sim.cars[1].net, 'both tracks drive the same brain');
+  assert.notEqual(sim.cars[0].net, sim.cars[2].net, 'every brain gets a car on every track');
+
+  const shapes = sim.nets.map((n) => n.weights.length);
+  while (!sim.done) sim.step(1 / 60);
+  sim.evolve();
+  assert.equal(sim.generation, 1);
+  assert.equal(sim.cars.length, 16, 'the population size is per brain, not per car');
+  assert.deepEqual(sim.nets.map((n) => n.weights.length), shapes);
+  assert.equal(sim.history.length, 1);
+});
+
+test('retask can add tracks without losing the brains', () => {
+  const sim = new Simulation({ track: makeTrack('Serpent'), seed: 8, popSize: 4, maxTime: 0.5 });
+  const brains = sim.nets.map((n) => n.weights.slice());
+  sim.retask({ tracks: [makeTrack('Serpent'), makeTrack('Twister'), makeTrack('Gauntlet')] });
+  assert.equal(sim.tracks.length, 3);
+  assert.equal(sim.cars.length, 12);
+  assert.deepEqual(sim.nets.map((n) => n.weights), brains, 'brains must survive');
+  assert.equal(sim.alive, 12, 'cars spawn alive on every track');
+});
+
+test('a brain only counts as finished when it finished every track', () => {
+  const tracks = [makeTrack('Serpent'), makeTrack('Twister')];
+  const sim = new Simulation({ tracks, seed: 5, popSize: 2 });
+  const [a0, a1, b0, b1] = sim.cars; // brain A on both tracks, then brain B
+  Object.assign(a0, { finished: true, finishTime: 7 });
+  Object.assign(a1, { finished: true, finishTime: 8 });
+  Object.assign(b0, { finished: true, finishTime: 6 }); // b1 never finishes
+  assert.equal(sim.bestLap, 15, 'the total of the brain that finished both tracks');
+  assert.ok(sim.score(a0) + sim.score(a1) > sim.score(b0) + sim.score(b1), 'finishing every track wins');
+  const champ = sim.champion();
+  assert.equal(champ.lapTime, 15);
+  assert.deepEqual(champ.weights, a0.net.weights);
+  assert.equal(b1.finished, false);
+});

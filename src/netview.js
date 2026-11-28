@@ -2,6 +2,7 @@ const EXCITE = [127, 212, 255];
 const INHIBIT = [255, 122, 122];
 const BUCKETS = 4; // weight strengths are batched so a dense net stays a few stroke calls
 
+/** @param {number[]} color @param {number} a */
 const rgba = ([r, g, b], a) => `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const strengthOf = (bucket) => ((bucket % BUCKETS) + 0.5) / BUCKETS;

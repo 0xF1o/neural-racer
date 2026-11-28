@@ -8,7 +8,11 @@ export const sizesFor = (hidden = 1, width = 8) => [CAR.inputs, ...new Array(hid
 export const NET_SIZES = sizesFor();
 /** @typedef {import('./track.js').Track} Track */
 /** @typedef {import('./cmaes.js').Cmaes} Cmaes */
+/** @typedef {import('./net.js').Net} NetType */
 const HISTORY_CAP = 400;
+// One generation of weights is popSize * netSize numbers (~43KB for the default brain), so only the
+// last few are kept for rewinding.
+const PAST_CAP = 24;
 
 export class Simulation {
   // Every brain races once per track, so a generation has popSize * tracks.length cars and one
@@ -29,6 +33,10 @@ export class Simulation {
     this.done = false;
     this.nets = [];
     this.cars = [];
+    /** @type {NetType[][]} */
+    this.past = []; // earlier populations, oldest first, so a generation can be replayed
+    /** @type {NetType[] | null} */
+    this.preview = null; // nets being replayed; the live population in this.nets is untouched
     this.spawn(this.#initialNets());
   }
 
@@ -43,12 +51,35 @@ export class Simulation {
   // Cars are ordered brain-major: the i-th brain's cars are cars[i*T .. i*T+T-1].
   spawn(nets) {
     this.nets = nets;
-    this.cars = nets.flatMap((net) => this.tracks.map((track) => {
+    this.preview = null;
+    this.cars = this.#carsFor(nets);
+    this.time = 0;
+    this.done = false;
+  }
+
+  #carsFor(nets) {
+    return nets.flatMap((net) => this.tracks.map((track) => {
       const p = track.pointAt(0);
       return new Car(net, p.x, p.y, p.angle, track.nearest(p.x, p.y).s, track);
     }));
+  }
+
+  // ---- generation replay ----
+  get rewindable() { return this.past.length; }
+
+  // Race an earlier population without touching the live one. evolve() always resumes from this.nets.
+  previewAt(index) {
+    const nets = this.past[index];
+    if (!nets) return false;
+    this.cars = this.#carsFor(nets);
+    this.preview = nets;
     this.time = 0;
     this.done = false;
+    return true;
+  }
+
+  resume() {
+    this.spawn(this.nets);
   }
 
   carsOn(trackIndex) {
@@ -210,6 +241,9 @@ export class Simulation {
   }
 
   evolve() {
+    // Evolving while a past generation is on screen would score the live brains against cars that
+    // never drove, so drop the preview and let the caller start over instead.
+    if (this.preview) return this.resume();
     const results = this.#results();
     const scores = results.map((r) => r.score); // ask order, for the optimiser
     const ranked = results.slice().sort((a, b) => b.score - a.score);
@@ -219,6 +253,8 @@ export class Simulation {
 
     const nets = this.optimiser ? this.#nextFromOptimiser(scores) : this.breeding === 'neuro' ? this.#neuroBreed(ranked) : this.#breed(ranked);
     this.generation++;
+    this.past.push(this.nets);
+    if (this.past.length > PAST_CAP) this.past.shift();
     this.spawn(nets);
   }
 

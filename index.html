@@ -34,6 +34,11 @@
         <select id="sensors" title="What the car sees: how many rays, at which angles, and how far they reach. A different layout changes the brain's inputs, so switching starts a new run."></select>
       </label>
       <div class="stat train-only"><span>Generation</span><b id="gen">0</b></div>
+      <div class="row train-only replay">
+        <button id="gen-prev" disabled title="Replay the previous generation">&#9664;</button>
+        <button id="gen-live" disabled title="Back to the current generation">Live</button>
+        <button id="gen-next" disabled title="Replay the next generation">&#9654;</button>
+      </div>
       <div class="stat train-only"><span>Alive</span><b id="alive">60/60</b></div>
       <div class="stat train-only"><span>Best distance</span><b id="best">0 m</b></div>
       <div class="stat train-only"><span id="lap-label">Best lap</span><b id="lap">&mdash;</b></div>

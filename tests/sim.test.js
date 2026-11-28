@@ -378,3 +378,52 @@ test('a brain only counts as finished when it finished every track', () => {
   assert.deepEqual(champ.weights, a0.net.weights);
   assert.equal(b1.finished, false);
 });
+
+test('past generations can be replayed without touching the live population', () => {
+  const sim = new Simulation({ track: makeTrack('Serpent'), seed: 12, popSize: 4, maxTime: 0.3 });
+  const finish = () => { while (!sim.done) sim.step(1 / 60); };
+
+  assert.equal(sim.rewindable, 0, 'nothing to rewind before the first evolve');
+  assert.equal(sim.previewAt(0), false, 'no past generation yet');
+
+  finish(); sim.evolve();
+  finish(); sim.evolve();
+  assert.equal(sim.rewindable, 2);
+  const live = sim.nets.slice();
+  const liveGen = sim.generation;
+
+  assert.equal(sim.previewAt(0), true);
+  assert.equal(sim.preview, sim.past[0]);
+  assert.notEqual(sim.nets, sim.past[0], 'the live population is untouched by a preview');
+  assert.deepEqual(sim.nets, live);
+  assert.equal(sim.generation, liveGen, 'previewing must not move the generation counter');
+  assert.equal(sim.cars.length, 4);
+  assert.equal(sim.cars[0].net, sim.past[0][0], 'the previewed cars drive the old brains');
+
+  sim.resume();
+  assert.equal(sim.preview, null);
+  assert.deepEqual(sim.nets, live, 'resume keeps the live population');
+  finish(); sim.evolve();
+  assert.deepEqual(sim.past[2], live, 'the live population is what got bred');
+  assert.equal(sim.generation, liveGen + 1);
+});
+
+test('only the last generations are kept, so a long run cannot grow forever', () => {
+  const sim = new Simulation({ track: makeTrack('Speedway'), seed: 13, popSize: 2, maxTime: 0.05 });
+  for (let i = 0; i < 30; i++) {
+    while (!sim.done) sim.step(1 / 60);
+    sim.evolve();
+  }
+  assert.equal(sim.generation, 30);
+  assert.equal(sim.rewindable, 24, 'the history is capped');
+  assert.equal(sim.previewAt(23), true, 'the newest kept generation is the one before the live one');
+  assert.equal(sim.previewAt(24), false);
+
+  // Evolving during a preview must not breed from it.
+  sim.previewAt(0);
+  const live = sim.nets;
+  sim.evolve();
+  assert.equal(sim.generation, 30, 'no generation is produced from a preview');
+  assert.equal(sim.preview, null);
+  assert.equal(sim.nets, live, 'the live population survives');
+});

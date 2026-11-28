@@ -201,6 +201,12 @@ iframe, object, embed {
   cursor: default;
 }
 
+.replay { margin: 2px 0 8px; }
+.replay button { padding: 4px 8px; font-size: 11px; }
+
+/* A replayed generation is not the live one, so say so loudly. */
+body.replaying #gen { color: #ffd166; }
+
 .arch {
   margin-bottom: 10px;
 }

@@ -32,6 +32,7 @@ let speed = 1;
 let paused = false;
 let acc = 0;
 let selected = null; // car being inspected, null = follow the leader
+let rewindIndex = null; // which past generation is being replayed, null = live
 const keys = { left: false, right: false, gas: false, brake: false }; // only used in play mode
 const histories = new Map(); // per-task learning curves, so switching back restores the chart
 // The sensor set only joins the key when it is not the default, so champions saved before it existed
@@ -62,6 +63,7 @@ function newRun() {
   tracks = trackNames.map((name) => makeTrack(name));
   sim = buildSim();
   selected = null;
+  rewindIndex = null;
   acc = 0;
   if (mode === 'play') startRace();
 }
@@ -69,7 +71,7 @@ function newRun() {
 // R and the Reset button restart whatever is on screen: a fresh race in play mode, a new run in training.
 function restart() {
   if (mode === 'play') startRace();
-  else newRun();
+  else { goLive(); newRun(); }
 }
 
 function switchTracks() {
@@ -78,6 +80,7 @@ function switchTracks() {
   sim.retask({ tracks });
   sim.history = histories.get(taskKey()) ?? [];
   selected = null;
+  rewindIndex = null;
   acc = 0;
   if (mode === 'play') startRace();
   renderChampion();
@@ -88,6 +91,7 @@ function switchLaps(laps) {
   task.laps = laps;
   sim.retask({ targetLaps: laps });
   sim.history = histories.get(taskKey()) ?? [];
+  rewindIndex = null;
   acc = 0;
   if (mode === 'play') startRace();
   renderChampion();
@@ -104,6 +108,42 @@ function setSpeed(value) {
 function setPaused(value) {
   paused = value;
   el('pause').classList.toggle('active', paused);
+}
+
+// ---- generation replay: rewind through the last few populations ----
+// While a past generation is on screen the live one is frozen: stepping it would evolve from a race
+// nobody watched, so the replay owns the loop until Live is pressed.
+function showGeneration(index) {
+  if (!sim.previewAt(index)) return;
+  rewindIndex = index;
+  selected = null;
+  acc = 0;
+  setPaused(false);
+  syncReplay();
+}
+
+function goLive() {
+  if (rewindIndex === null) return;
+  sim.resume();
+  rewindIndex = null;
+  selected = null;
+  acc = 0;
+  syncReplay();
+}
+
+function stepReplay(delta) {
+  const target = (rewindIndex ?? sim.rewindable) + delta;
+  if (target >= 0 && target < sim.rewindable) showGeneration(target);
+}
+
+function syncReplay() {
+  const total = sim.rewindable;
+  const at = rewindIndex ?? total;
+  document.body.classList.toggle('replaying', rewindIndex !== null);
+  el('gen').textContent = `${at + sim.generation - total}`;
+  el('gen-prev').disabled = at <= 0;
+  el('gen-next').disabled = at >= total;
+  el('gen-live').disabled = rewindIndex === null;
 }
 
 // Rivals for play mode: the best brains of the population, with the saved champion in the front slot
@@ -126,7 +166,8 @@ function setMode(next) {
   el('mode').textContent = mode === 'play' ? 'Train' : 'Play';
   selected = null;
   acc = 0;
-  if (mode === 'play') { startRace(); paused = false; setPaused(false); }
+  goLive(); // rivals are picked from the live population, so a preview must not be on screen
+  if (mode === 'play') { setSpeed(1); startRace(); paused = false; setPaused(false); } // 25x is undrivable
   renderer.resize(); // the left panel is hidden in play mode, so the track gets the room back
   renderChampion();
 }
@@ -134,7 +175,7 @@ function setMode(next) {
 function updateHud() {
   if (mode === 'play') return updatePlayHud();
   const best = sim.bestProgress;
-  hud.gen.textContent = sim.generation;
+  syncReplay();
   hud.alive.textContent = `${sim.alive}/${sim.cars.length}`;
   hud.best.textContent = `${meters(best)} m`;
   hud.lap.textContent = seconds(sim.bestLap ?? sim.history.at(-1)?.lapTime);
@@ -145,6 +186,10 @@ function updateHud() {
   el('record-label').textContent = `Record ${scope}`;
   drawChart();
 }
+
+el('gen-prev').addEventListener('click', () => stepReplay(-1));
+el('gen-next').addEventListener('click', () => stepReplay(1));
+el('gen-live').addEventListener('click', goLive);
 
 function updatePlayHud() {
   hud.playLap.textContent = `${race.lapPercent}%`;
@@ -349,7 +394,10 @@ function steerKey(key, down) {
 for (const button of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#pad button'))) {
   const slot = button.dataset.key;
   const set = (down) => (e) => { e.preventDefault(); keys[slot] = down; button.classList.toggle('active', down); };
-  button.addEventListener('pointerdown', (e) => { button.setPointerCapture(/** @type {PointerEvent} */ (e).pointerId); set(true)(e); });
+  button.addEventListener('pointerdown', (e) => {
+    set(true)(e); // before the capture: a capture failure must not swallow the press
+    try { button.setPointerCapture(/** @type {PointerEvent} */ (e).pointerId); } catch { /* pointer already gone */ }
+  });
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, set(false));
 }
 el('mode').addEventListener('click', () => setMode(mode === 'play' ? 'train' : 'play'));
@@ -371,7 +419,10 @@ function frame(now) {
       for (let i = 0; i < steps; i++) {
         if (mode === 'play') { race.step(1 / 60); continue; }
         sim.step(1 / 60);
-        if (sim.done) { maybeSaveChampion(); sim.evolve(); }
+        if (!sim.done) continue;
+        if (rewindIndex !== null) { goLive(); continue; } // the replay is over, the live race is not
+        maybeSaveChampion();
+        sim.evolve();
       }
     } catch (err) {
       setPaused(true);

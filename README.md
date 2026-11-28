@@ -70,6 +70,19 @@ touching one ends the run — Pinball has one in nearly every corner.
 **Target:** 1, 3, 5 or 10 laps. The time cap scales with it (20s per lap), so a finisher is never cut
 off. Switching target keeps the brains, like switching tracks.
 
+**Replay a generation:** the arrows under the generation counter rewind through the last 24
+populations and race them again. The live population is frozen while you watch — a replayed
+population is not scored and cannot become the parent of the next generation — and **Live** (or the
+end of the replayed race) puts you back on the current one. One generation of weights is about 43 KB,
+which is why the history is capped rather than unlimited.
+
+**Play:** the **Play** button puts you on the first selected track against seven of the population's
+best brains, with the saved champion in the front slot — so you race the record you are trying to
+beat. Arrow keys or WASD, or the on-screen pad on a phone. You get a **brake**, which no brain has:
+the brains have two outputs (steer, throttle) and adding a third would change the input shape and
+invalidate every saved champion. The brake is what makes the race winnable. Speed is forced to 1×
+while you drive, `Space` pauses and `R` restarts.
+
 **Champion:** the best lap **of the current task** — that track (or set of tracks) at that target — is
 saved automatically (browser storage) with the brain shape it was trained for, and switching track or
 target shows the champion of the task you switched to. Lap times are not comparable between tasks, so
@@ -147,12 +160,13 @@ inhibits), and the line under it shows what it is currently asking for (steer, g
 | `src/track.js` | Tracks (presets, random loops, the figure 8, grid mazes with dead ends, obstacles), nearest-point lookup and the distance field used for sensors and collisions |
 | `src/net.js` | Feed-forward network in a flat weight array: forward, trace, clone, mutate, crossover |
 | `src/car.js` | Car physics, the sensor sets and their ray marching (walls and obstacles), lap and crash detection |
-| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES); one brain per car per selected track |
+| `src/sim.js` | Population, step loop, scoring, selection and breeding (GA, Neuroevo or CMA-ES); one brain per car per selected track; the last 24 populations, for replay |
 | `src/cmaes.js` | CMA-ES optimiser: Jacobi eigendecomposition of the covariance, IPOP restarts |
 | `src/champion.js` | Best-brain storage in localStorage, plus JSON download |
 | `src/render.js` | Canvas drawing: a cell per track, cars, leaders' sensor rays |
 | `src/netview.js` | Canvas drawing of the leader's network: nodes, weights, activations |
-| `src/main.js` | Loop, speed multiplier, HUD and chart |
+| `src/main.js` | Loop, speed multiplier, mode switch, HUD, chart and generation replay |
+| `src/play.js` | Play mode: one track, the human car, and the population's best brains as rivals |
 | `src/pace.js` | Frame pacing: how many simulation steps a frame runs, without banking a backlog |
 
 The simulation is DOM-free, so it also runs in Node:

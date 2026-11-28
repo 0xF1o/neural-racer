@@ -103,7 +103,7 @@ export class Car {
     this.inputs[this.sensors.length + 2] = clamp(err, -1, 1);
   }
 
-  update(dt) {
+  update(dt, brake = 0) {
     this.age += dt;
     this.readSensors();
     this.#readTrackFrame();
@@ -112,7 +112,8 @@ export class Car {
     const [steer, throttle] = this.net.forward(this.inputs);
 
     const grip = 1 - clamp((this.speed - 80) / 300, 0, 0.55);
-    this.speed = clamp(this.speed + clamp((throttle + 1) / 2, 0, 1) * CAR.accel * dt, 0, CAR.maxSpeed);
+    const gas = clamp((throttle + 1) / 2, 0, 1);
+    this.speed = clamp(this.speed + (gas - brake) * CAR.accel * dt, 0, CAR.maxSpeed);
     this.angle += clamp(steer, -1, 1) * CAR.turn * grip * dt;
     this.x += Math.cos(this.angle) * this.speed * dt;
     this.y += Math.sin(this.angle) * this.speed * dt;

@@ -33,14 +33,19 @@
       <label class="picker">Sensors
         <select id="sensors" title="What the car sees: how many rays, at which angles, and how far they reach. A different layout changes the brain's inputs, so switching starts a new run."></select>
       </label>
-      <div class="stat"><span>Generation</span><b id="gen">0</b></div>
-      <div class="stat"><span>Alive</span><b id="alive">60/60</b></div>
-      <div class="stat"><span>Best distance</span><b id="best">0 m</b></div>
-      <div class="stat"><span id="lap-label">Best lap</span><b id="lap">&mdash;</b></div>
-      <div class="stat"><span id="record-label">Record lap</span><b id="record">&mdash;</b></div>
-      <div class="stat"><span>Time</span><b id="time">0.0 s</b></div>
-      <canvas id="chart" width="480" height="108"></canvas>
-      <p class="hint" id="chart-hint">Best and mean distance per generation. Dashed line = one lap on every track.</p>
+      <div class="stat train-only"><span>Generation</span><b id="gen">0</b></div>
+      <div class="stat train-only"><span>Alive</span><b id="alive">60/60</b></div>
+      <div class="stat train-only"><span>Best distance</span><b id="best">0 m</b></div>
+      <div class="stat train-only"><span id="lap-label">Best lap</span><b id="lap">&mdash;</b></div>
+      <div class="stat train-only"><span id="record-label">Record lap</span><b id="record">&mdash;</b></div>
+      <div class="stat train-only"><span>Time</span><b id="time">0.0 s</b></div>
+      <div class="stat play-only"><span>Your lap</span><b id="play-lap">0%</b></div>
+      <div class="stat play-only"><span>Your time</span><b id="play-time">0.0 s</b></div>
+      <div class="stat play-only"><span>Rivals racing</span><b id="play-rivals">0</b></div>
+      <div class="stat play-only"><span>Result</span><b id="play-result">&mdash;</b></div>
+      <canvas id="chart" class="train-only" width="480" height="108"></canvas>
+      <p class="hint train-only" id="chart-hint">Best and mean distance per generation. Dashed line = one lap on every track.</p>
+      <p class="hint play-only">Drive with the arrow keys or WASD, or the pad on the right. Space pauses, R restarts the race.</p>
     </aside>
 
     <section id="net" class="panel">
@@ -67,6 +72,14 @@
     </section>
   </div>
 
+  <div id="play-hud" class="panel">
+    <div class="stat"><span>Your lap</span><b id="play-lap">0%</b></div>
+    <div class="stat"><span>Your time</span><b id="play-time">0.0 s</b></div>
+    <div class="stat"><span>Rivals racing</span><b id="play-rivals">0</b></div>
+    <div class="stat"><span>Result</span><b id="play-result">&mdash;</b></div>
+    <p class="hint">Arrows or WASD, or the pad. Space pauses, R restarts.</p>
+  </div>
+
   <div id="controls">
     <button data-speed="1" class="active">1&times;</button>
     <button data-speed="5">5&times;</button>
@@ -75,9 +88,16 @@
     <button data-speed="600" title="Run as fast as the 600 steps-per-frame cap allows">Max</button>
     <button id="pause">Pause</button>
     <button id="reset">Reset</button>
+    <button id="mode" title="Race your own champion: one lap against the best brains of the population">Play</button>
+  </div>
+
+  <div id="pad" role="group" aria-label="Touch controls">
+    <button id="pad-left" data-key="left" aria-label="Steer left">&#9664;</button>
+    <button id="pad-gas" data-key="gas" aria-label="Accelerate">&#9650;</button>
+    <button id="pad-brake" data-key="brake" aria-label="Brake">&#9660;</button>
+    <button id="pad-right" data-key="right" aria-label="Steer right">&#9654;</button>
   </div>
   <p id="keys">1&ndash;5 speed &middot; space pause &middot; R new run</p>
-
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

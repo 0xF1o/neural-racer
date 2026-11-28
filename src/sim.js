@@ -147,6 +147,11 @@ export class Simulation {
     });
   }
 
+  // The n best brains of the current race, best first. Used to field rivals in play mode.
+  rankedNets(n = this.nets.length) {
+    return this.#results().slice().sort((a, b) => b.score - a.score).slice(0, n).map((r) => r.net);
+  }
+
   get leader() { return this.leaders()[0]; }
 
   get bestEver() {

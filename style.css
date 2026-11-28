@@ -277,6 +277,57 @@ iframe, object, embed {
   color: rgba(127, 147, 184, 0.6);
 }
 
+/* Play mode swaps the training panel for a compact race HUD, so the track gets the whole screen. */
+body:not(.play) .play-only { display: none; }
+body.play .train-only { display: none; }
+body.play #left { display: none; }
+
+#play-hud {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  width: 216px;
+  z-index: 4;
+}
+
+body:not(.play) #play-hud { display: none; }
+
+/* A phone has no room for 14 chips at once; let them scroll instead of eating the track. */
+.chips { max-height: 96px; overflow-y: auto; scrollbar-width: thin; }
+
+/* Always on screen in play mode: it is the only way to steer on a phone, and a mouse can use it too. */
+#pad {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  display: grid;
+  grid-template-columns: repeat(3, 58px);
+  grid-template-rows: repeat(2, 58px);
+  gap: 8px;
+  z-index: 5;
+}
+
+body:not(.play) #pad { display: none; }
+
+#pad button {
+  padding: 0;
+  font: inherit;
+  font-size: 17px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  touch-action: none;
+  cursor: pointer;
+}
+
+#pad button:active { color: #06121c; background: var(--accent); border-color: var(--accent); }
+#pad-left { grid-area: 2 / 1; }
+#pad-gas { grid-area: 1 / 2; }
+#pad-brake { grid-area: 2 / 2; }
+#pad-right { grid-area: 2 / 3; }
+
 @media (max-width: 900px), (max-height: 1000px) {
   #left {
     width: 200px;
@@ -303,4 +354,5 @@ iframe, object, embed {
   #controls { bottom: 12px; gap: 4px; padding: 5px; }
   #controls button { min-width: 34px; padding: 8px 4px; font-size: 10px; white-space: nowrap; }
   #keys { display: none; }
+  #pad { right: 10px; bottom: 72px; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(2, 54px); gap: 6px; }
 }

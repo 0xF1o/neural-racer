@@ -7,6 +7,7 @@ import { NetView } from './netview.js';
 import { Champion } from './champion.js';
 import { nextSteps } from './pace.js';
 import { setSensors, SENSORS } from './car.js';
+import { Race, RIVAL_COUNT } from './play.js';
 
 let trackNames = ['Serpent']; // one or more; every brain trains on all of them at once
 let tracks = trackNames.map((name) => makeTrack(name));
@@ -25,10 +26,13 @@ const arch = { hidden: 1, width: 8 };
 const task = { laps: 1 };
 const breeding = { kind: 'ga' }; // 'ga' | 'neuro' | 'cma'
 let sim = null;
+let race = null;
+let mode = 'train'; // 'train' | 'play'
 let speed = 1;
 let paused = false;
 let acc = 0;
 let selected = null; // car being inspected, null = follow the leader
+const keys = { left: false, right: false, gas: false, brake: false }; // only used in play mode
 const histories = new Map(); // per-task learning curves, so switching back restores the chart
 // The sensor set only joins the key when it is not the default, so champions saved before it existed
 // still load. Lap times are not comparable across sensor sets, so they must not share a slot.
@@ -38,7 +42,10 @@ const taskKey = () => [sensorKind === 'Normal' ? null : sensorKind, trackNames.s
 /** @param {string} id @returns {any} */
 const el = (id) => document.getElementById(id);
 const speedButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-speed]'));
-const hud = { gen: el('gen'), alive: el('alive'), best: el('best'), lap: el('lap'), record: el('record'), time: el('time'), netIo: el('net-io') };
+const hud = {
+  gen: el('gen'), alive: el('alive'), best: el('best'), lap: el('lap'), record: el('record'), time: el('time'), netIo: el('net-io'),
+  playLap: el('play-lap'), playTime: el('play-time'), playRivals: el('play-rivals'), playResult: el('play-result'),
+};
 const signed = (v) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
 const meters = (px) => Math.round(px / 4);
 const seconds = (t) => (t == null ? '—' : `${t.toFixed(2)} s`);
@@ -56,6 +63,13 @@ function newRun() {
   sim = buildSim();
   selected = null;
   acc = 0;
+  if (mode === 'play') startRace();
+}
+
+// R and the Reset button restart whatever is on screen: a fresh race in play mode, a new run in training.
+function restart() {
+  if (mode === 'play') startRace();
+  else newRun();
 }
 
 function switchTracks() {
@@ -65,6 +79,7 @@ function switchTracks() {
   sim.history = histories.get(taskKey()) ?? [];
   selected = null;
   acc = 0;
+  if (mode === 'play') startRace();
   renderChampion();
 }
 
@@ -74,6 +89,7 @@ function switchLaps(laps) {
   sim.retask({ targetLaps: laps });
   sim.history = histories.get(taskKey()) ?? [];
   acc = 0;
+  if (mode === 'play') startRace();
   renderChampion();
 }
 
@@ -90,7 +106,33 @@ function setPaused(value) {
   el('pause').classList.toggle('active', paused);
 }
 
+// Rivals for play mode: the best brains of the population, with the saved champion in the front slot
+// so you can race the record you are trying to beat.
+function rivalNets() {
+  const nets = sim.rankedNets(RIVAL_COUNT);
+  const saved = Champion.load(taskKey());
+  if (saved && saved.sizes.join() === sizesFor(arch.hidden, arch.width).join()) nets[0] = new Net(saved.sizes, saved.weights.slice());
+  return nets;
+}
+
+function startRace() {
+  race = new Race({ track: sim.tracks[0], nets: rivalNets(), keys: () => keys });
+  for (const k of Object.keys(keys)) keys[k] = false;
+}
+
+function setMode(next) {
+  mode = next;
+  document.body.classList.toggle('play', mode === 'play');
+  el('mode').textContent = mode === 'play' ? 'Train' : 'Play';
+  selected = null;
+  acc = 0;
+  if (mode === 'play') { startRace(); paused = false; setPaused(false); }
+  renderer.resize(); // the left panel is hidden in play mode, so the track gets the room back
+  renderChampion();
+}
+
 function updateHud() {
+  if (mode === 'play') return updatePlayHud();
   const best = sim.bestProgress;
   hud.gen.textContent = sim.generation;
   hud.alive.textContent = `${sim.alive}/${sim.cars.length}`;
@@ -102,6 +144,13 @@ function updateHud() {
   el('lap-label').textContent = `Best ${scope}`;
   el('record-label').textContent = `Record ${scope}`;
   drawChart();
+}
+
+function updatePlayHud() {
+  hud.playLap.textContent = `${race.lapPercent}%`;
+  hud.playTime.textContent = `${race.time.toFixed(1)} s`;
+  hud.playRivals.textContent = `${race.rivalsRacing}/${race.rivals}`;
+  hud.playResult.textContent = !race.done ? '—' : race.result === 'finished' ? `Finished · P${race.place}` : 'Crashed';
 }
 
 // Once someone has finished, lap time is the thing being optimised, so plot that instead of distance.
@@ -157,7 +206,7 @@ function drawChart() {
 
 speedButtons.forEach((b) => b.addEventListener('click', () => setSpeed(+b.dataset.speed)));
 el('pause').addEventListener('click', () => setPaused(!paused));
-el('reset').addEventListener('click', newRun);
+el('reset').addEventListener('click', restart);
 
 // Track chips: click to add or remove. At least one stays on; the brains survive every change.
 const trackChips = el('tracks');
@@ -245,6 +294,7 @@ el('champion-clear').addEventListener('click', () => {
 
 // ---- pick a car to inspect its brain (pointer events cover mouse and touch) ----
 renderer.canvas.addEventListener('pointerdown', (e) => {
+  if (mode === 'play') return; // every click in play mode is a miss on the steering pad
   const car = renderer.pick(e.clientX, e.clientY, sim);
   selected = car && car !== selected ? car : null;
 });
@@ -275,11 +325,34 @@ for (const input of [depthInput, widthInput]) {
 showArch();
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts (tab switching) win
+  if (mode === 'play' && steerKey(e.key, true)) { e.preventDefault(); return; }
   const index = ['1', '2', '3', '4', '5'].indexOf(e.key);
   if (index >= 0) setSpeed(SPEEDS[index]);
   else if (e.code === 'Space') { e.preventDefault(); setPaused(!paused); }
-  else if (e.key === 'r' || e.key === 'R') newRun();
+  else if (e.key === 'r' || e.key === 'R') restart();
 });
+window.addEventListener('keyup', (e) => {
+  if (mode === 'play') steerKey(e.key, false);
+});
+
+// Arrow keys and WASD both drive the human car.
+const PLAY_KEYS = { ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ArrowUp: 'gas', w: 'gas', ArrowDown: 'brake', s: 'brake' };
+function steerKey(key, down) {
+  const slot = PLAY_KEYS[key] ?? PLAY_KEYS[key.toLowerCase()];
+  if (!slot) return false;
+  keys[slot] = down;
+  return true;
+}
+
+// On-screen pad, so the game is playable without a keyboard (phones). Pointer capture keeps the key
+// held even when the finger slides off the button.
+for (const button of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#pad button'))) {
+  const slot = button.dataset.key;
+  const set = (down) => (e) => { e.preventDefault(); keys[slot] = down; button.classList.toggle('active', down); };
+  button.addEventListener('pointerdown', (e) => { button.setPointerCapture(/** @type {PointerEvent} */ (e).pointerId); set(true)(e); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, set(false));
+}
+el('mode').addEventListener('click', () => setMode(mode === 'play' ? 'train' : 'play'));
 window.addEventListener('resize', () => renderer.resize());
 newRun();
 setSpeed(1);
@@ -296,6 +369,7 @@ function frame(now) {
     acc = bank;
     try {
       for (let i = 0; i < steps; i++) {
+        if (mode === 'play') { race.step(1 / 60); continue; }
         sim.step(1 / 60);
         if (sim.done) { maybeSaveChampion(); sim.evolve(); }
       }
@@ -304,17 +378,22 @@ function frame(now) {
       console.error('simulation failed, paused', err);
     }
   }
-  renderer.selected = selected;
-  renderer.draw(sim);
-  const picked = selected && sim.cars.includes(selected) && selected.alive;
-  const watched = picked ? selected : sim.leader;
-  if (watched) {
-    netView.draw(watched.net, watched.inputs);
-    const [steer, gas] = watched.net.forward(watched.inputs);
-    hud.netIo.textContent = `steer ${signed(steer)} · gas ${signed(gas)}`;
-    el('brain-for').textContent = picked ? '(picked)' : '';
-  }
+  const world = mode === 'play' ? race : sim;
+  renderer.selected = mode === 'play' ? race.player : selected;
+  renderer.draw(world);
+  if (mode === 'train') drawBrain();
   updateHud();
 }
-/** @type {any} */ (window).__racer = { get sim() { return sim; }, setSpeed, renderer, get selected() { return selected; } };
+
+// The brain panel follows the leader, or the car you clicked.
+function drawBrain() {
+  const picked = selected && sim.cars.includes(selected) && selected.alive;
+  const watched = picked ? selected : sim.leader;
+  if (!watched) return;
+  netView.draw(watched.net, watched.inputs);
+  const [steer, gas] = watched.net.forward(watched.inputs);
+  hud.netIo.textContent = `steer ${signed(steer)} · gas ${signed(gas)}`;
+  el('brain-for').textContent = picked ? '(picked)' : '';
+}
+/** @type {any} */ (window).__racer = { get sim() { return sim; }, get race() { return race; }, get mode() { return mode; }, setMode, setSpeed, keys, renderer, get selected() { return selected; } };
 requestAnimationFrame(frame);

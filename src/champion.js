@@ -1,66 +1,49 @@
-const KEY = 'neural-racer-champions-v2';
-const OLD_KEY = 'neural-racer-champion-v1';
+import { brainFromJSON } from './neat.js';
+import { readStorage, reportError, writeStorage } from './storage.js';
 
-// A record is only usable if it carries the numbers the UI and Simulation.loadChampion read. Without
-// this check one hand-edited entry throws during startup and takes the whole page down with it.
-const valid = (c) =>
-  !!c && Number.isFinite(c.lapTime) && Array.isArray(c.sizes) && Array.isArray(c.weights) && c.weights.every(Number.isFinite);
-
-const read = (key) => {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null');
-  } catch {
-    return null;
+const KEY = 'neural-racer-champions-v3';
+const records = () => {
+  const all = readStorage(KEY);
+  if (all === null) return {};
+  if (typeof all !== 'object' || Array.isArray(all)) {
+    reportError('Champion storage is not a record collection.', all);
+    return {};
   }
-};
-
-const write = (all) => {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(all));
-  } catch {
-    /* storage full or blocked: saving is best effort */
-  }
-};
-
-// Lap times are not comparable between tracks or targets, so each task keeps its own champion.
-// shortcut: 'Random' tracks share one slot because their layout changes every run; upgrade by keying
-// on a hash of the layout.
-const migrate = () => {
-  const all = read(KEY);
-  if (all && typeof all === 'object' && !Array.isArray(all)) return all;
-  const legacy = read(OLD_KEY);
-  const migrated = valid(legacy) && legacy.track ? { [`${legacy.track}|${legacy.laps}`]: legacy } : {};
-  write(migrated);
-  try {
-    localStorage.removeItem(OLD_KEY);
-  } catch {
-    /* ignore */
-  }
-  return migrated;
+  return all;
 };
 
 export const Champion = {
-  // `task` is the thing the brain was trained for, e.g. 'Serpent|3'.
+  has(task) {
+    return Object.hasOwn(records(), task);
+  },
+
   load(task) {
-    const record = migrate()[task];
-    return valid(record) ? record : null;
+    const record = records()[task];
+    if (record === undefined) return null;
+    try {
+      if (!record || !Number.isFinite(record.lapTime) || record.lapTime <= 0 || !Number.isInteger(record.laps) || record.laps < 1 || typeof record.track !== 'string') throw new Error('Invalid lap record');
+      brainFromJSON(record.brain);
+      if (record.ghosts !== undefined && (!Array.isArray(record.ghosts) || record.ghosts.some((g) => !g || typeof g.key !== 'string' || !Number.isFinite(g.time) || !Array.isArray(g.sectors) || g.sectors.some((s) => !Number.isFinite(s)) || !Array.isArray(g.trail) || g.trail.some((p) => !p || ![p.x, p.y, p.time, p.speed, p.brake].every(Number.isFinite))))) throw new Error('Invalid ghost telemetry');
+      return record;
+    } catch (error) {
+      reportError('A damaged champion was ignored. Forget it to clear this warning.', error);
+      return null;
+    }
   },
 
   save(task, champion) {
-    const all = migrate();
-    all[task] = champion;
-    write(all);
+    brainFromJSON(champion.brain);
+    return writeStorage(KEY, { ...records(), [task]: champion });
   },
 
   clear(task) {
-    const all = migrate();
+    const all = records();
     delete all[task];
-    write(all);
+    return writeStorage(KEY, all);
   },
 
   download(champion) {
-    const blob = new Blob([JSON.stringify(champion, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(champion, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `neural-racer-champion-${champion.lapTime.toFixed(2)}s.json`;

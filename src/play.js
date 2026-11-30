@@ -2,13 +2,11 @@ import { Car } from './car.js';
 
 export const RIVAL_COUNT = 7;
 
-// The human is a controller shaped like a brain: the same [steer, throttle] a Net returns. The brake
-// is extra, and no brain has one — giving the brains a brake would change the input shape and
-// invalidate every saved champion, so the human keeps that advantage to make the race winnable.
+// Human and neural controllers share steering and signed drive: negative brakes, positive accelerates.
 export const humanController = (keys) => ({
   forward: () => {
     const k = keys();
-    return [(k.right ? 1 : 0) - (k.left ? 1 : 0), k.gas ? 1 : -1];
+    return [(k.right ? 1 : 0) - (k.left ? 1 : 0), k.brake ? -1 : k.gas ? 1 : 0];
   },
 });
 
@@ -19,6 +17,7 @@ export class Race {
   constructor({ track, nets = [], keys = () => ({}) }) {
     this.tracks = [track];
     this.keys = keys;
+    this.ghosts = new Map();
     this.start(nets);
   }
 
@@ -50,11 +49,10 @@ export class Race {
   step(dt) {
     if (this.done) return;
     this.time += dt;
-    const brake = this.keys().brake ? 1 : 0;
     for (const car of this.cars) {
       if (!car.alive || car.finished) continue;
-      car.update(dt, car === this.player ? brake : 0);
-      if (car.alive && car.progress >= car.track.length) { car.finished = true; car.finishTime = car.age; }
+      car.update(dt);
+      if (car.alive && car.progress >= car.track.length) car.finish();
     }
     if (this.player.finished) { this.done = true; this.result = 'finished'; }
     else if (!this.player.alive) { this.done = true; this.result = 'crashed'; }

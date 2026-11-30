@@ -1,7 +1,34 @@
 import { mulberry32 } from './rng.js';
+import { COURSES, validateControls, validateRoad } from './courses.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+/** @typedef {{from: number, to: number, width?: number, grip?: number, transition?: number, name?: string}} SurfaceZone */
+
+function surfaceZones(zones) {
+  if (!Array.isArray(zones)) throw new Error('Surface zones must be an array.');
+  const result = zones.map((zone) => ({ ...zone, transition: zone.transition ?? 0.03 })).sort((a, b) => a.from - b.from);
+  for (let i = 0; i < result.length; i++) {
+    const z = result[i];
+    if (![z.from, z.to, z.transition].every(Number.isFinite) || z.from < 0 || z.to > 1 || z.from >= z.to || z.transition < 0) throw new Error('Surface zones need 0 <= from < to <= 1 and a nonnegative transition.');
+    if (i && result[i - 1].to > z.from) throw new Error('Surface zones must not overlap.');
+    if (z.width !== undefined && (!Number.isFinite(z.width) || z.width <= 0)) throw new Error('Surface zone width must be a positive half-width.');
+    if (z.grip !== undefined && (!Number.isFinite(z.grip) || z.grip <= 0 || z.grip > 2)) throw new Error('Surface zone grip must be in (0, 2].');
+    z.transition = Math.min(z.transition, (z.to - z.from) / 2);
+  }
+  return result;
+}
+
+function surfaceValue(zones, length, s, key, base) {
+  const t = (((s % length) + length) % length) / length;
+  for (const z of zones) {
+    if (t < z.from || t > z.to || z[key] === undefined) continue;
+    const blend = z.transition ? Math.min(1, (t - z.from) / z.transition, (z.to - t) / z.transition) : 1;
+    return base + (z[key] - base) * blend;
+  }
+  return base;
+}
 
 function makeSegs(points, closed = true) {
   const segs = [];
@@ -42,16 +69,25 @@ export function minCurveRadius(points) {
 // The centreline is one closed loop plus optional dead-end branches. Sensor distances and wall
 // collisions use the union of all ribbons; only the loop counts for lap progress.
 export class Track {
-  constructor(points, halfWidth, { branches = [], obstacles = [] } = {}) {
+  /** @param {{branches?: {x: number, y: number}[][], obstacles?: {x: number, y: number, r: number}[], zones?: SurfaceZone[], name?: string, controlPoints?: {x: number, y: number}[], metadata?: Record<string, any>}} [options] */
+  constructor(points, halfWidth, options = {}) {
+    const { branches = [], obstacles = [], zones = [], name = '', controlPoints, metadata = {} } = options;
+    if (!Number.isFinite(halfWidth) || halfWidth <= 0) throw new Error('Track half-width must be positive.');
     this.points = points;
     this.halfWidth = halfWidth;
     this.paths = [points, ...branches];
     this.obstacles = obstacles;
+    this.zones = surfaceZones(zones);
+    this.name = name;
+    this.controlPoints = controlPoints?.map((p) => ({ ...p }));
+    this.metadata = { ...metadata };
+    this.maxWidth = Math.max(halfWidth, ...this.zones.map((z) => z.width ?? halfWidth));
+    this.variableWidth = this.zones.some((z) => z.width !== undefined && z.width !== halfWidth);
     const { segs, length } = makeSegs(points);
     this.segs = segs;
     this.length = length;
     this.fieldSegs = [this.segs, ...branches.map((path) => makeSegs(path, false).segs)].flat();
-    this.reach = halfWidth + 120; // the field saturates here; nothing alive needs a farther wall
+    this.reach = this.maxWidth + 120; // the field saturates here; nothing alive needs a farther wall
     this.field = this.#buildField(2);
   }
 
@@ -88,15 +124,39 @@ export class Track {
     return { x: sg.x + sg.dx * t, y: sg.y + sg.dy * t, angle: Math.atan2(sg.dy, sg.dx) };
   }
 
+  // Zone positions/transition lengths are fractions of a lap; queries use wrapped arc-length.
+  // Values ramp linearly from the base surface, plateau, then ramp back at each zone's exit.
+  widthAt(s) { return surfaceValue(this.zones, this.length, s, 'width', this.halfWidth); }
+  gripAt(s) { return surfaceValue(this.zones, this.length, s, 'grip', 1); }
+
   fieldAt(x, y) {
+    return this.#sampleField(x, y, this.field.data, 1e3);
+  }
+
+  // Road only: obstacles remain separate circles. The tapered-ribbon field is a union of
+  // inscribed discs, so its clearance is conservative and safe for constant-time ray marching.
+  clearanceAt(x, y) {
+    return this.variableWidth ? this.#sampleField(x, y, this.field.clearance, -1e3) : this.halfWidth - this.fieldAt(x, y);
+  }
+
+  #sampleField(x, y, data, outside) {
     const f = this.field;
     const gx = (x - f.minX) / f.res, gy = (y - f.minY) / f.res;
-    if (gx < 0 || gy < 0 || gx >= f.cols - 1 || gy >= f.rows - 1) return 1e3;
+    if (gx < 0 || gy < 0 || gx >= f.cols - 1 || gy >= f.rows - 1) return outside;
     const x0 = gx | 0, y0 = gy | 0, tx = gx - x0, ty = gy - y0;
     const i = y0 * f.cols + x0;
-    const top = f.data[i] * (1 - tx) + f.data[i + 1] * tx;
-    const bot = f.data[i + f.cols] * (1 - tx) + f.data[i + f.cols + 1] * tx;
+    const top = data[i] * (1 - tx) + data[i + 1] * tx;
+    const bot = data[i + f.cols] * (1 - tx) + data[i + f.cols + 1] * tx;
     return top * (1 - ty) + bot * ty;
+  }
+
+  fingerprint() {
+    const text = JSON.stringify([this.paths.map((path) => path.map((p) => [p.x, p.y])), this.halfWidth,
+      this.zones.map((z) => [z.from, z.to, z.width ?? null, z.grip ?? null, z.transition]),
+      this.obstacles.map((o) => [o.x, o.y, o.r]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])]);
+    let a = 2166136261, b = 2246822507;
+    for (let i = 0; i < text.length; i++) { a = Math.imul(a ^ text.charCodeAt(i), 16777619); b = Math.imul(b ^ text.charCodeAt(i), 3266489909); }
+    return `track-v2-${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
   }
 
   bounds() {
@@ -105,7 +165,7 @@ export class Track {
       minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
     }
-    const pad = this.halfWidth + 20;
+    const pad = this.maxWidth + 20;
     return { minX: minX - pad, minY: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
   }
 
@@ -116,12 +176,25 @@ export class Track {
     const cols = Math.ceil(b.width / res) + 1;
     const rows = Math.ceil(b.height / res) + 1;
     const data = new Float32Array(cols * rows).fill(reach);
-    for (const sg of this.fieldSegs) {
+    const clearance = this.variableWidth ? new Float32Array(cols * rows).fill(-reach) : undefined;
+    const cuts = this.zones.flatMap((z) => [z.from, z.from + z.transition, z.to - z.transition, z.to]).map((t) => t * this.length);
+    const fieldSegs = this.variableWidth ? this.fieldSegs.flatMap((sg, i) => {
+      if (i >= this.segs.length) return [{ ...sg, w0: this.halfWidth, w1: this.halfWidth }];
+      const steps = [...new Set([sg.s, ...cuts.filter((s) => s > sg.s + 1e-6 && s < sg.s + sg.len - 1e-6), sg.s + sg.len])].sort((a, b) => a - b);
+      return steps.slice(1).map((s, j) => {
+        const start = steps[j], len = s - start;
+        return { x: sg.x + sg.ux * (start - sg.s), y: sg.y + sg.uy * (start - sg.s), dx: sg.ux * len, dy: sg.uy * len, ux: sg.ux, uy: sg.uy, len, s: start,
+          w0: this.widthAt(start + 1e-7), w1: this.widthAt(s - 1e-7) };
+      });
+    }) : this.fieldSegs.map((sg) => ({ ...sg, w0: this.halfWidth, w1: this.halfWidth }));
+    for (const sg of fieldSegs) {
       const c0 = Math.max(0, Math.floor((Math.min(sg.x, sg.x + sg.dx) - reach - b.minX) / res));
       const c1 = Math.min(cols - 1, Math.ceil((Math.max(sg.x, sg.x + sg.dx) + reach - b.minX) / res));
       const r0 = Math.max(0, Math.floor((Math.min(sg.y, sg.y + sg.dy) - reach - b.minY) / res));
       const r1 = Math.min(rows - 1, Math.ceil((Math.max(sg.y, sg.y + sg.dy) + reach - b.minY) / res));
       const len2 = sg.len * sg.len;
+      const slope = clearance ? (sg.w1 - sg.w0) / sg.len : 0;
+      const slopeFactor = Math.abs(slope) < 1 ? slope / Math.sqrt(1 - slope * slope) : 0;
       for (let r = r0; r <= r1; r++) {
         const y = b.minY + r * res;
         for (let c = c0; c <= c1; c++) {
@@ -131,10 +204,17 @@ export class Track {
           const d = Math.sqrt(px * px + py * py);
           const i = r * cols + c;
           if (d < data[i]) data[i] = d;
+          if (clearance) {
+            const along = (x - sg.x) * sg.ux + (y - sg.y) * sg.uy;
+            const across = Math.abs((x - sg.x) * sg.uy - (y - sg.y) * sg.ux);
+            const u = Math.abs(slope) < 1 ? clamp(along + slopeFactor * across, 0, sg.len) : slope > 0 ? sg.len : 0;
+            const value = sg.w0 + slope * u - Math.hypot(along - u, across);
+            if (value > clearance[i]) clearance[i] = value;
+          }
         }
       }
     }
-    return { minX: b.minX, minY: b.minY, res, cols, rows, data };
+    return { minX: b.minX, minY: b.minY, res, cols, rows, data, clearance };
   }
 }
 
@@ -248,7 +328,8 @@ function roundCorners(points, radius, closed) {
     const cross = d1x * d2y - d1y * d2x;
     const turn = Math.acos(clamp(d1x * d2x + d1y * d2y, -1, 1));
     if (cross === 0 || turn < 1e-3) { out.push(b); continue; }
-    const t = Math.min(radius * Math.tan(turn / 2), l1 * 0.45, l2 * 0.45);
+    const cornerRadius = Array.isArray(radius) ? radius[points.indexOf(b)] : radius;
+    const t = Math.min(cornerRadius * Math.tan(turn / 2), l1 * 0.45, l2 * 0.45);
     const r = t / Math.tan(turn / 2);
     const p1x = b.x - d1x * t, p1y = b.y - d1y * t;
     const cx = p1x - Math.sign(cross) * d1y * r, cy = p1y + Math.sign(cross) * d1x * r;
@@ -272,6 +353,63 @@ function mazeTrack({ cols, rows, spacing, radius, seed, halfWidth }) {
   return new Track(roundCorners(cycle.map(cell), radius, true), halfWidth, {
     branches: branches.map((path) => roundCorners(path.map(cell), radius, false)),
   });
+}
+
+// Validation happens before allocating either field; invalid edits never produce a fallback loop.
+/** @param {{halfWidth?: number, radius?: number | number[], zones?: SurfaceZone[], name?: string, obstacles?: {x: number, y: number, r: number}[]}} [options] */
+export function editableTrack(controlPoints, options = {}) {
+  let { halfWidth = 34, radius = 75, zones = [], name = 'Custom', obstacles = [] } = options;
+  zones = surfaceZones(zones);
+  const controls = validateControls(controlPoints, halfWidth, radius, zones);
+  const points = roundCorners(controls, radius, true);
+  const { segs, length } = makeSegs(points);
+  const maxWidth = Math.max(halfWidth, ...zones.map((z) => z.width ?? halfWidth));
+  const minRadius = Math.max(50, maxWidth * 1.35);
+  if (minCurveRadius(points) < minRadius - 1e-6) throw new Error(`Corners are too tight for this road; minimum viable radius is ${Math.round(minRadius)} pixels. Move controls farther apart or increase the radius.`);
+  validateRoad(segs, length, (s) => surfaceValue(zones, length, s, 'width', halfWidth), maxWidth);
+  if (!Array.isArray(obstacles) || !obstacles.every((o) => [o.x, o.y, o.r].every(Number.isFinite) && o.r > 0)) throw new Error('Obstacles need finite x/y and a positive radius r.');
+  return new Track(points, halfWidth, { zones, name, obstacles: obstacles.map((o) => ({ ...o })), controlPoints: controls,
+    metadata: { kind: 'rounded', radius: Array.isArray(radius) ? [...radius] : radius } });
+}
+
+function courseTrack(name) {
+  const course = COURSES[name];
+  const track = editableTrack(course.points.map(([x, y]) => ({ x, y })), { ...course, name });
+  track.metadata.description = course.description;
+  return track;
+}
+
+// Affine variations preserve each circuit's useful straight/complex geometry rather than
+// re-rolling radial harmonics. The same seed (number/string), or seeded RNG, reproduces a course.
+/** @param {number | string | (() => number)} [seedOrRng] */
+export function randomChallenge(seedOrRng = Math.random) {
+  let seed = seedOrRng;
+  if (typeof seed === 'string') {
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+    seed = hash >>> 0;
+  }
+  if (typeof seed !== 'function' && !Number.isFinite(seed)) throw new Error('Challenge seed must be a finite number, string, or RNG function.');
+  const source = typeof seed === 'function' ? seed : mulberry32(seed);
+  const rng = () => {
+    const value = source();
+    if (!Number.isFinite(value) || value < 0 || value >= 1) throw new Error('Challenge RNG must return a value in [0, 1).');
+    return value;
+  };
+  const names = Object.keys(COURSES), layout = names[Math.floor(rng() * names.length)], course = COURSES[layout];
+  const sx = 0.96 + rng() * 0.12, sy = 0.96 + rng() * 0.12, shear = (rng() - 0.5) * 0.05;
+  const angle = rng() * TAU, cos = Math.cos(angle), sin = Math.sin(angle), mirror = rng() < 0.5 ? -1 : 1;
+  const points = course.points.map(([x, y]) => {
+    const px = (x - 580) * sx * mirror + (y - 370) * shear, py = (y - 370) * sy;
+    return { x: 580 + px * cos - py * sin, y: 370 + px * sin + py * cos };
+  });
+  const scale = Math.min(sx, sy), halfWidth = 32 + rng() * 4;
+  const radius = Array.isArray(course.radius) ? course.radius.map((r) => r * scale) : course.radius * scale;
+  const zones = course.zones.map((z) => ({ ...z, ...(z.width === undefined ? {} : { width: Math.max(24, z.width + (rng() - 0.5) * 3) }),
+    ...(z.grip === undefined ? {} : { grip: clamp(z.grip + (rng() - 0.5) * 0.16, 0.5, 1) }) }));
+  const track = editableTrack(points, { halfWidth, radius, zones, name: 'Challenge' });
+  track.metadata.layout = layout;
+  return track;
 }
 
 // Star-shaped loops (r as a function of angle), so they can never self-intersect.
@@ -310,7 +448,7 @@ const PRESETS = {
     ],
   },
 };
-export const TRACK_NAMES = [...Object.keys(PRESETS), 'Random'];
+export const TRACK_NAMES = [...Object.keys(PRESETS), 'Random', ...Object.keys(COURSES), 'Challenge'];
 const MIN_TURN_RADIUS = 90; // tighter than this and the cars cannot make the corner
 
 // Random loops are re-rolled until the tightest corner is drivable. Amplitudes are picked from a
@@ -348,12 +486,19 @@ function placeObstacles(track, specs) {
 }
 
 export function makeTrack(name = 'Serpent', rng = Math.random) {
+  if (name === 'Challenge') return randomChallenge(rng);
+  if (COURSES[name]) return courseTrack(name);
   const preset = PRESETS[name] ?? randomPreset(rng);
-  if (preset.maze) return mazeTrack({ ...preset.maze, halfWidth: preset.halfWidth });
+  if (preset.maze) {
+    const track = mazeTrack({ ...preset.maze, halfWidth: preset.halfWidth });
+    track.name = name;
+    return track;
+  }
   const track = preset.fig8
     ? new Track(figure8Points(preset.fig8), preset.halfWidth)
     : new Track(radialPoints({ ...SHAPE, ...preset }), preset.halfWidth);
   track.obstacles = placeObstacles(track, preset.obstacles ?? []);
+  track.name = PRESETS[name] ? name : 'Random';
   return track;
 }
 

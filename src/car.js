@@ -17,6 +17,9 @@ export const CAR = {
   halfWidth: 7,
   maxSpeed: 240,
   accel: 240,
+  braking: 460,
+  drag: 18,
+  lateralAccel: 440,
   turn: 2.8,
   sensorMax: SENSORS.Normal.max,
   sensorAngles: SENSORS.Normal.angles,
@@ -50,17 +53,28 @@ export class Car {
     this.laps = 0;
     this.sensors = new Array(CAR.sensorAngles.length).fill(1);
     this.inputs = new Array(CAR.inputs).fill(0);
+    this.brainState = net.createState?.();
+    this.outputs = [0, 0];
+    this.slip = 0;
+    this.gas = 0;
+    this.brake = 0;
+    this.surfaceGrip = 1;
+    this.gripScale = 1;
+    this.trail = [{ x, y, speed: 0, brake: 0, time: 0, progress: 0 }];
+    this.sectors = [];
+    this.crashReason = '';
+    this.traceClock = 0;
   }
 
   // Ray-march toward the wall; the distance field guarantees we never overshoot.
   readSensors() {
-    const t = this.track, hw = t.halfWidth - CAR.halfWidth, max = CAR.sensorMax;
+    const t = this.track, max = CAR.sensorMax;
     for (let i = 0; i < CAR.sensorAngles.length; i++) {
       const a = this.angle + CAR.sensorAngles[i];
       const dx = Math.cos(a), dy = Math.sin(a);
       let d = 0;
       for (let step = 0; step < 24; step++) {
-        const clearance = hw - t.fieldAt(this.x + dx * d, this.y + dy * d);
+        const clearance = t.clearanceAt(this.x + dx * d, this.y + dy * d) - CAR.halfWidth;
         if (clearance <= 0.5) break;
         d += Math.max(2, clearance * 0.9);
         if (d >= max) { d = max; break; }
@@ -99,7 +113,7 @@ export class Car {
     let err = this.angle - Math.atan2(sg.uy, sg.ux);
     while (err > Math.PI) err -= 2 * Math.PI;
     while (err < -Math.PI) err += 2 * Math.PI;
-    this.inputs[this.sensors.length + 1] = clamp(lateral / this.track.halfWidth, -1, 1);
+    this.inputs[this.sensors.length + 1] = clamp(lateral / this.track.widthAt(this.sPrev), -1, 1);
     this.inputs[this.sensors.length + 2] = clamp(err, -1, 1);
   }
 
@@ -109,22 +123,27 @@ export class Car {
     this.#readTrackFrame();
     for (let i = 0; i < this.sensors.length; i++) this.inputs[i] = this.sensors[i];
     this.inputs[this.sensors.length] = this.speed / CAR.maxSpeed;
-    const [steer, throttle] = this.net.forward(this.inputs);
-
-    const grip = 1 - clamp((this.speed - 80) / 300, 0, 0.55);
-    const gas = clamp((throttle + 1) / 2, 0, 1);
-    this.speed = clamp(this.speed + (gas - brake) * CAR.accel * dt, 0, CAR.maxSpeed);
-    this.angle += clamp(steer, -1, 1) * CAR.turn * grip * dt;
+    this.outputs = this.net.forward(this.inputs, this.brainState);
+    const [steer, drive] = this.outputs;
+    this.gas = clamp(drive, 0, 1);
+    this.brake = Math.max(clamp(-drive, 0, 1), clamp(brake, 0, 1));
+    this.surfaceGrip = this.track.gripAt(this.sPrev) * (this.gripScale ?? 1);
+    const wantedYaw = clamp(steer, -1, 1) * CAR.turn * this.speed / (this.speed + 35);
+    const maxYaw = CAR.lateralAccel * this.surfaceGrip / Math.max(30, this.speed);
+    this.slip = Math.max(0, Math.abs(wantedYaw) - maxYaw) / CAR.turn;
+    const resistance = CAR.drag + this.speed * 0.025 + this.slip * 80;
+    this.speed = clamp(this.speed + (this.gas * CAR.accel - this.brake * CAR.braking - resistance) * dt, 0, CAR.maxSpeed);
+    this.angle += clamp(wantedYaw, -maxYaw, maxYaw) * dt;
     this.x += Math.cos(this.angle) * this.speed * dt;
     this.y += Math.sin(this.angle) * this.speed * dt;
 
     const near = this.#locate();
     this.hint = near.index;
-    if (this.track.fieldAt(this.x, this.y) > this.track.halfWidth - CAR.halfWidth) return (this.alive = false);
-    if (this.#hitsObstacle()) return (this.alive = false);
+    if (this.track.clearanceAt(this.x, this.y) < CAR.halfWidth) return this.#crash('wall');
+    if (this.#hitsObstacle()) return this.#crash('obstacle');
     const L = this.track.length;
     // Only movement along the main loop is progress; a dead-end branch is drivable but gets you nowhere.
-    if (near.dist <= this.track.halfWidth) {
+    if (near.dist <= this.track.widthAt(near.s)) {
       let ds = near.s - this.sPrev;
       if (near.switched) {
         // Crossed onto the other pass of a self-intersecting track: |ds| is huge, so the usual
@@ -141,15 +160,34 @@ export class Car {
     this.sPrev = near.s;
     this.laps = Math.floor(this.progress / L);
     this.dist = near.dist;
+    while (this.sectors.length < 3 && this.progress >= (this.sectors.length + 1) * L / 3) this.sectors.push(this.age);
+    this.traceClock += dt;
+    if (this.traceClock >= 0.08) {
+      this.traceClock = 0;
+      this.trail.push({ x: this.x, y: this.y, speed: this.speed, brake: this.brake, time: this.age, progress: this.progress });
+      if (this.trail.length > 3000) this.trail = this.trail.filter((_, i) => i % 2 === 0);
+    }
 
     if (this.progress > this.bestProgress + 0.5) { this.bestProgress = this.progress; this.idle = 0; }
-    else if ((this.idle += dt) > 4) this.alive = false;
+    else if ((this.idle += dt) > 4) this.#crash('stalled');
+  }
+
+  #crash(reason) {
+    this.alive = false;
+    this.crashReason = reason;
+    return false;
+  }
+
+  finish() {
+    this.finished = true;
+    this.finishTime = this.age;
+    this.trail.push({ x: this.x, y: this.y, speed: this.speed, brake: this.brake, time: this.age, progress: this.progress });
   }
 
   // Nearest centreline point. The search window keeps it cheap, but on a self-intersecting track
   // the car can be on the other pass, which the window would mistake for a wall.
   #locate() {
-    const limit = this.track.halfWidth - CAR.halfWidth;
+    const limit = this.track.widthAt(this.sPrev) - CAR.halfWidth;
     const near = this.track.nearest(this.x, this.y, this.hint);
     if (near.dist <= limit) return near;
     const full = this.track.nearest(this.x, this.y);

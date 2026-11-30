@@ -24,12 +24,26 @@
         </select>
       </label>
       <label class="picker">Breeding
-        <select id="breeding" title="Genetic is the fastest learner; Neuroevo ignores the tournament and breeds the champion with every ranked partner, plus 20% fresh brains; CMA-ES fine-tunes further. Changing this starts a new run.">
-          <option value="ga">Genetic</option>
+        <select id="breeding" title="Adaptive GA evolves mutation settings; NEAT also evolves connections and neurons. Changing starts a new run.">
+          <option value="ga">Adaptive genetic</option>
           <option value="neuro">Neuroevo</option>
           <option value="cma">CMA-ES</option>
+          <option value="neat">NEAT · growing brains</option>
         </select>
       </label>
+      <label class="picker">Training
+        <select id="training">
+          <option value="fixed">Selected circuits</option>
+          <option value="varied">Selected + varied starts/grip</option>
+          <option value="curriculum">Seeded challenge rotation</option>
+        </select>
+      </label>
+      <div class="toggles">
+        <label><input id="memory" type="checkbox"> Recurrent memory</label>
+        <label><input id="plasticity" type="checkbox"> Learn during race</label>
+      </div>
+      <p class="hint">Signed drive gives every brain a brake. Grip limits cornering; blue road sectors are slippery.</p>
+      <div class="row"><button id="editor-open">Circuit editor</button><button id="custom-track" disabled>Use saved circuit</button></div>
       <label class="picker">Sensors
         <select id="sensors" title="What the car sees: how many rays, at which angles, and how far they reach. A different layout changes the brain's inputs, so switching starts a new run."></select>
       </label>
@@ -44,10 +58,9 @@
       <div class="stat train-only"><span id="lap-label">Best lap</span><b id="lap">&mdash;</b></div>
       <div class="stat train-only"><span id="record-label">Record lap</span><b id="record">&mdash;</b></div>
       <div class="stat train-only"><span>Time</span><b id="time">0.0 s</b></div>
-      <div class="stat play-only"><span>Your lap</span><b id="play-lap">0%</b></div>
-      <div class="stat play-only"><span>Your time</span><b id="play-time">0.0 s</b></div>
-      <div class="stat play-only"><span>Rivals racing</span><b id="play-rivals">0</b></div>
-      <div class="stat play-only"><span>Result</span><b id="play-result">&mdash;</b></div>
+      <div class="stat train-only"><span>Full-task completion</span><b id="completion">0%</b></div>
+      <div class="stat train-only"><span>Worst track</span><b id="worst-track">0%</b></div>
+      <div class="stat train-only"><span>Species</span><b id="species">1</b></div>
       <canvas id="chart" class="train-only" width="480" height="108"></canvas>
       <p class="hint train-only" id="chart-hint">Best and mean distance per generation. Dashed line = one lap on every track.</p>
       <p class="hint play-only">Drive with the arrow keys or WASD, or the pad on the right. Space pauses, R restarts the race.</p>
@@ -66,6 +79,21 @@
       <p class="hint">Node = activation, line = weight (cyan excites, red inhibits). Click a car to watch its brain.</p>
     </section>
 
+    <section class="panel train-only">
+      <h2>Driving lab</h2>
+      <div class="toggles">
+        <label><input id="show-trails" type="checkbox" checked> Speed/brake trail</label>
+        <label><input id="show-ghost" type="checkbox" checked> Champion ghost</label>
+        <label><input id="show-heatmap" type="checkbox"> Crash heatmap</label>
+      </div>
+      <p class="hint" id="sector-delta">Finish a lap to establish sector references.</p>
+      <div class="row"><button id="evaluate">Test unseen circuits</button></div>
+      <p class="hint" id="evaluation" role="status">Three fixed holdout circuits. Results never affect breeding.</p>
+      <h2>Evolution journal</h2>
+      <p class="hint" id="lineage">Family history appears after the first generation.</p>
+      <ol id="milestones" class="journal"></ol>
+    </section>
+
     <section id="champion" class="panel">
       <h2>Champion</h2>
       <p class="hint" id="champion-info">No champion yet — finish a lap to save one.</p>
@@ -74,6 +102,17 @@
         <button id="champion-download" disabled>Download</button>
         <button id="champion-clear" disabled>Forget</button>
       </div>
+      <p id="status" role="alert" hidden></p>
+      <dialog id="track-editor" aria-labelledby="editor-title">
+        <h2 id="editor-title">Circuit editor</h2>
+        <p class="hint" id="editor-status" role="status"></p>
+        <canvas width="900" height="550" aria-label="Custom circuit control points. Click to add, drag to move, right-click to remove."></canvas>
+        <div class="editor-options">
+          <label>Half-width <input id="editor-width" type="range" min="26" max="52" value="36"></label>
+          <label>Middle sector grip <select id="editor-grip"><option value="1">Dry</option><option value="0.65">Wet</option><option value="0.4">Ice</option></select></label>
+        </div>
+        <div class="row"><button id="editor-undo">Remove last point</button><button id="editor-reset">Reset layout</button><button id="editor-apply">Save &amp; drive</button><button id="editor-close">Cancel</button></div>
+      </dialog>
     </section>
   </div>
 

@@ -10,6 +10,7 @@ export class Renderer {
     this.cells = [];
     /** @type {import('./car.js').Car | null} */
     this.selected = null;
+    this.options = { trails: true, ghost: true, heatmap: false };
     this.resize();
   }
 
@@ -52,7 +53,15 @@ export class Renderer {
     for (const cell of this.cells) {
       ctx.setTransform(cell.scale, 0, 0, cell.scale, cell.offsetX, cell.offsetY);
       this.#drawTrack(cell.track);
+      const key = cell.track.fingerprint();
+      if (this.options.heatmap) this.#drawCrashes(sim.crashes?.get(key) ?? []);
+      if (this.options.ghost) this.#drawGhost(sim.ghosts?.get(key), sim.time);
+      if (this.options.trails) this.#drawTrail(this.selected?.track === cell.track ? this.selected : leaders[cell.index]);
       this.#drawCars(sim.carsOn(cell.index), leaders[cell.index], this.selected);
+      ctx.fillStyle = '#7f93b8';
+      ctx.font = '12px monospace';
+      const start = cell.track.pointAt(0);
+      ctx.fillText(cell.track.name ?? 'Circuit', start.x + 12, start.y - cell.track.halfWidth - 14);
     }
   }
 
@@ -95,10 +104,30 @@ export class Renderer {
     const hw = track.halfWidth;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    for (const [color, width] of [['#101a30', hw * 2 + 18], ['#3a5a9a', hw * 2 + 6], ['#10161f', hw * 2]]) {
+    /** @type {[string, number][]} */
+    const roadLayers = [['#101a30', hw * 2 + 18], ['#3a5a9a', hw * 2 + 6], ['#10161f', hw * 2]];
+    for (const [color, width] of roadLayers) {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
-      this.#strokePaths(track, true);
+      if (track.zones?.some((zone) => zone.width !== undefined)) {
+        for (const sg of track.segs) {
+          ctx.beginPath();
+          ctx.moveTo(sg.x, sg.y);
+          ctx.lineTo(sg.x + sg.dx, sg.y + sg.dy);
+          ctx.lineWidth = track.widthAt(sg.s) * 2 + width - hw * 2;
+          ctx.stroke();
+        }
+      } else this.#strokePaths(track, true);
+    }
+
+    for (const sg of track.segs) {
+      if (track.gripAt(sg.s) >= 0.99) continue;
+      ctx.beginPath();
+      ctx.moveTo(sg.x, sg.y);
+      ctx.lineTo(sg.x + sg.dx, sg.y + sg.dy);
+      ctx.strokeStyle = '#183d4b';
+      ctx.lineWidth = Math.max(2, track.widthAt(sg.s) * 2 - 4);
+      ctx.stroke();
     }
 
     ctx.setLineDash([5, 16]);
@@ -138,6 +167,51 @@ export class Renderer {
     }
   }
 
+  #drawCrashes(crashes) {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(255, 80, 65, 0.12)';
+    for (const crash of crashes) {
+      ctx.beginPath();
+      ctx.arc(crash.x, crash.y, 13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  #drawTrail(car) {
+    if (!car) return;
+    const ctx = this.ctx, points = car.trail;
+    ctx.lineWidth = 2.5;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      ctx.strokeStyle = b.brake > 0.1 ? '#ff7a7a' : `hsl(${45 + b.speed / CAR.maxSpeed * 145}, 80%, 65%)`;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+
+  #drawGhost(ghost, time) {
+    if (!ghost?.trail.length) return;
+    const ctx = this.ctx, points = ghost.trail;
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    points.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    let i = points.findIndex((p) => p.time >= time);
+    if (i < 0) i = points.length - 1;
+    const b = points[i], a = points[Math.max(0, i - 1)];
+    const t = Math.max(0, Math.min(1, (time - a.time) / Math.max(0.001, b.time - a.time)));
+    ctx.beginPath();
+    ctx.arc(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 8, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   #drawCars(cars, leader, selected) {
     const { ctx } = this;
 
@@ -165,7 +239,7 @@ export class Renderer {
       ctx.lineTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.closePath();
-      ctx.fillStyle = CAR_COLORS[i % CAR_COLORS.length];
+      ctx.fillStyle = CAR_COLORS[(car.net.kind === 'neat' ? car.net.species : i) % CAR_COLORS.length];
       ctx.fill();
       if (car === leader || car === selected) {
         ctx.strokeStyle = car === selected ? '#ffd166' : '#ffffff';

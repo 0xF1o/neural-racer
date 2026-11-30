@@ -27,7 +27,7 @@ test('a race puts the human and the rivals on one track', () => {
 test('the human controller turns key state into steer and throttle', () => {
   const k = keys();
   const controller = humanController(() => k);
-  assert.deepEqual(controller.forward(), [0, -1], 'nothing pressed means coast');
+  assert.deepEqual(controller.forward(), [0, 0], 'nothing pressed means coast');
 
   k.right = true; k.gas = true;
   assert.deepEqual(controller.forward(), [1, 1]);
@@ -41,10 +41,10 @@ test('the human controller turns key state into steer and throttle', () => {
   assert.ok(car.alive);
 });
 
-test('only the human has a brake, and it never reverses', () => {
+test('human and neural controllers can brake without reversing', () => {
   const p = track.pointAt(0);
   const at = (speed) => {
-    const car = new Car({ forward: () => [0, -1] }, p.x, p.y, p.angle, 0, track); // coasting: gas 0
+    const car = new Car({ forward: () => [0, 0] }, p.x, p.y, p.angle, 0, track);
     car.speed = speed;
     return car;
   };
@@ -55,14 +55,20 @@ test('only the human has a brake, and it never reverses', () => {
 
   const coasting = at(120);
   coasting.update(1 / 60, 0);
-  assert.equal(coasting.speed, 120, 'a coasting car keeps its speed, exactly as before');
+  assert.ok(coasting.speed < 120 && coasting.speed > braked.speed, 'coasting loses speed more slowly than braking');
 
   const stopped = at(0);
   stopped.update(1 / 60, 1);
   assert.equal(stopped.speed, 0, 'the brake must not drive the car backwards');
+  const k = { ...keys(), brake: true };
+  assert.deepEqual(humanController(() => k).forward(), [0, -1]);
+  const ai = new Car({ forward: () => [0, -1] }, p.x, p.y, p.angle, 0, track);
+  ai.speed = 120;
+  ai.update(1 / 60);
+  assert.equal(ai.speed, braked.speed, 'AI and human have the same braking force');
 });
 
-test('the brake changes nothing for a brain, so saved champions stay valid', () => {
+test('driving physics remain deterministic', () => {
   const run = (dt) => {
     const p = track.pointAt(0);
     const car = new Car(Net.random(NET_SIZES, mulberry32(7)), p.x, p.y, p.angle, 0, track);

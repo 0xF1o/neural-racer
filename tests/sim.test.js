@@ -76,11 +76,11 @@ test('evolution learns to complete laps', () => {
   assert.equal(sim.history.length, 40);
 });
 
-test('the objective keeps improving instead of saturating', () => {
+test('the lap-time objective keeps refining braking on a technical circuit', () => {
   // Distance-in-a-time-box caps at maxSpeed * maxTime, which is what used to stall evolution.
-  const sim = new Simulation({ seed: 42, popSize: 40, maxTime: 15 });
+  const sim = new Simulation({ track: makeTrack('Brakepoint'), seed: 7, popSize: 60, maxTime: 25 });
   const laps = [];
-  for (let g = 0; g < 80; g++) {
+  for (let g = 0; g < 100; g++) {
     while (!sim.done) sim.step(1 / 60);
     laps.push(sim.bestLap);
     sim.evolve();
@@ -133,7 +133,7 @@ test('custom architectures build, run and breed', () => {
 });
 
 test('every track is a drivable closed loop', () => {
-  assert.deepEqual(TRACK_NAMES, ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Orbit', 'Corridor', 'Grand Prix', 'Slalom', 'Figure 8', 'Labyrinth', 'Catacombs', 'Gauntlet', 'Pinball', 'Random']);
+  for (const name of ['Speedway', 'Serpent', 'Twister', 'Hairpins', 'Orbit', 'Corridor', 'Grand Prix', 'Slalom', 'Figure 8', 'Labyrinth', 'Catacombs', 'Gauntlet', 'Pinball', 'Random', 'Brakepoint', 'Switchback', 'Alpine', 'Challenge']) assert.ok(TRACK_NAMES.includes(name), `missing ${name}`);
   const rng = mulberry32(11);
   for (const name of TRACK_NAMES) {
     const t = makeTrack(name, rng);
@@ -288,7 +288,7 @@ test('a finisher on a multi-lap target is parked and scored', () => {
   assert.equal(car.finished, true);
   assert.ok(car.finishTime > 0);
   assert.equal(sim.alive, 2, 'finished cars stop racing');
-  assert.ok(sim.score(car) > target, 'finishing beats raw distance');
+  assert.ok(sim.score(car) > 1, 'finishing beats normalised incomplete progress');
 });
 
 test('history is decimated instead of growing without bound', () => {
